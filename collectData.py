@@ -12,6 +12,9 @@ PATH = "trainData/data.csv"
 
 def get_random_ticker_from_github(date: datetime.date, n: int = 16):
     url = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/master/data/constituents.csv"
+
+    GET Listing of all tickers from S&P 500 STOXX 600 MACSI Word Indices
+
     df = pd.read_csv(url)
     all_tickers = df['Symbol'].tolist()
     selected_tickers = set()
