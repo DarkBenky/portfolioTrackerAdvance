@@ -19,7 +19,7 @@ def get_random_ticker_from_github(date: datetime.date, n: int = 16):
     all_tickers = df['Symbol'].tolist()
     selected_tickers = set()
     while len(selected_tickers) < n:
-        selected_tickers.add(random.choice(all_tickers))
+        selected_tickers.add(random.choice(all_tickers).strip('$'))
     
     data_list = []
 
