@@ -2,17 +2,426 @@ import streamlit as st
 from asset import Asset
 from db_manager import DatabaseManager
 from main import update_assets_loop
-
-
+from candlestick_utils import get_candlestick_data, get_portfolio_value_candlestick, get_individual_asset_candlestick
+from streamlit_lightweight_charts import renderLightweightCharts
+import plotly.graph_objects as go
+from collections import defaultdict
+import yfinance as yf
 
 st.set_page_config(page_title="Portfolio Tracker", layout="wide")
 
+def search_ticker_info(identifier, search_type="ticker"):
+    """
+    Search for ticker information using yfinance.
+    Returns a list of potential matches with exchange info.
+    """
+    try:
+        if search_type == "ticker":
+            # For ticker, try common exchange suffixes
+            exchanges = ["", ".L", ".TO", ".SW", ".PA", ".DE", ".HK", ".AX", ".T"]
+            results = []
+            
+            for exchange_suffix in exchanges:
+                ticker_symbol = identifier.upper() + exchange_suffix
+                try:
+                    ticker_obj = yf.Ticker(ticker_symbol)
+                    info = ticker_obj.info
+                    
+                    # Check if we got valid data
+                    if info and info.get('symbol'):
+                        results.append({
+                            'ticker': ticker_symbol,
+                            'name': info.get('shortName', info.get('longName', 'Unknown')),
+                            'exchange': info.get('exchange', 'Unknown'),
+                            'isin': info.get('isin', 'N/A'),
+                            'currency': info.get('currency', 'USD'),
+                            'type': info.get('quoteType', 'Unknown')
+                        })
+                except:
+                    continue
+            
+            return results
+        else:  # ISIN
+            # For ISIN, we need to search differently
+            # This is a simplified approach - you might want to use a more sophisticated API
+            try:
+                ticker_obj = yf.Ticker(identifier)
+                info = ticker_obj.info
+                
+                if info and info.get('symbol'):
+                    return [{
+                        'ticker': info.get('symbol', identifier),
+                        'name': info.get('shortName', info.get('longName', 'Unknown')),
+                        'exchange': info.get('exchange', 'Unknown'),
+                        'isin': identifier,
+                        'currency': info.get('currency', 'USD'),
+                        'type': info.get('quoteType', 'Unknown')
+                    }]
+            except:
+                pass
+            
+            return []
+    except Exception as e:
+        print(f"Error searching for {identifier}: {e}")
+        return []
+
 def main():
     dbManager = DatabaseManager("portfolio.db")
+    # Always fetch fresh data from database
     assets_data = dbManager.get_all_assets()
+
+    PERIOD = st.sidebar.selectbox("Period", ["1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max"], index=3)
+    CANDLE_PERIOD = st.sidebar.selectbox("Candle Interval", ["4h","1d", "5d", "1wk", "1mo", "3mo"], index=1)
+    INDICATORS = st.sidebar.multiselect("Indicators", ["SMA", "EMA", "WMA", "MACD", "RSI", "Bollinger Bands", "Time Profile", "Volume Profile", "VWAP", "Volume", "Clean Weakly Close", "Clean Monthly Open", "Clean Daily Open"], default=["VWAP"])
+
+    asset = None
+    
+    # Add New Asset Form - always visible in expander
+    with st.sidebar.expander("Add New Asset"):
+        # Search type selection
+        search_type = st.radio("Search by:", ["Ticker", "ISIN"], horizontal=True, key="search_type")
+        
+        # Initialize session state for search results
+        if 'search_results' not in st.session_state:
+            st.session_state.search_results = []
+        if 'selected_asset_info' not in st.session_state:
+            st.session_state.selected_asset_info = None
+        
+        # Search input
+        search_query = st.text_input(
+            f"Enter {search_type}:",
+            value="AAPL" if search_type == "Ticker" else "",
+            key="search_input"
+        )
+        
+        # Search button
+        if st.button("🔍 Search", key="search_btn"):
+            if search_query.strip():
+                with st.spinner(f"Searching for {search_query}..."):
+                    results = search_ticker_info(
+                        search_query.strip(),
+                        "ticker" if search_type == "Ticker" else "isin"
+                    )
+                    st.session_state.search_results = results
+                    if results:
+                        st.success(f"Found {len(results)} result(s)")
+                    else:
+                        st.warning("No results found. Try a different search term.")
+        
+        # Display search results as selectable options
+        if st.session_state.search_results:
+            st.markdown("**Select from results:**")
+            
+            # Create selection options
+            options = []
+            for idx, result in enumerate(st.session_state.search_results):
+                option_text = f"{result['ticker']} - {result['name']} ({result['exchange']}) [{result['type']}]"
+                options.append(option_text)
+            
+            selected_option = st.selectbox(
+                "Available listings:",
+                options,
+                key="asset_selector"
+            )
+            
+            # Get the selected asset info
+            selected_idx = options.index(selected_option)
+            st.session_state.selected_asset_info = st.session_state.search_results[selected_idx]
+            
+            # Show selected asset details
+            selected = st.session_state.selected_asset_info
+            st.info(f"""
+**Selected Asset:**
+- **Ticker:** {selected['ticker']}
+- **Name:** {selected['name']}
+- **Exchange:** {selected['exchange']}
+- **ISIN:** {selected['isin']}
+- **Currency:** {selected['currency']}
+            """)
+        
+        # Asset purchase form
+        if st.session_state.selected_asset_info:
+            st.markdown("---")
+            st.markdown("**Purchase Details:**")
+            
+            with st.form("Add Asset Form", clear_on_submit=False):
+                selected = st.session_state.selected_asset_info
+                
+                # Display read-only info
+                st.text_input("Ticker", value=selected['ticker'], disabled=True, key="form_ticker")
+                st.text_input("ISIN", value=selected['isin'], disabled=True, key="form_isin")
+                st.text_input("Exchange", value=selected['exchange'], disabled=True, key="form_exchange")
+                
+                # User input fields
+                purchase_price = st.number_input("Purchase Price", min_value=0.0, format="%.2f", value=100.00, key="form_price")
+                quantity = st.number_input("Quantity", min_value=1, step=1, value=1, key="form_quantity")
+                date = st.date_input("Purchase Date", key="form_date")
+                
+                submitted = st.form_submit_button("✅ Add to Portfolio")
+                
+                if submitted:
+                    try:
+                        # Convert date to string format
+                        date_str = date.strftime("%Y-%m-%d")
+                        
+                        # Show progress while creating asset
+                        with st.spinner(f"Loading {selected['ticker']} data..."):
+                            new_asset = Asset(
+                                ticker=selected['ticker'],
+                                isin=selected['isin'] if selected['isin'] != 'N/A' else '',
+                                purchase_price=purchase_price,
+                                quantity=quantity,
+                                date=date_str,
+                                exchange=selected['exchange']
+                            )
+                        
+                        print("Adding new asset:", new_asset)
+                        
+                        with st.spinner("Saving asset to database..."):
+                            asset_id = dbManager.save_asset(new_asset)
+                        
+                        st.success(f"✅ Asset {selected['ticker']} added successfully!")
+                        
+                        # Clear search results
+                        st.session_state.search_results = []
+                        st.session_state.selected_asset_info = None
+                        
+                        # Small delay before rerun
+                        import time
+                        time.sleep(1)
+                        st.rerun()
+                        
+                    except Exception as e:
+                        st.error(f"❌ Error adding asset: {str(e)}")
+                        print(f"Error details: {e}")
+                        import traceback
+                        traceback.print_exc()
+
+    st.title("Portfolio Tracker")
+
+    overview, news_col = st.columns([3, 1])
+    with overview:
+        st.subheader("Portfolio Overview")
+        
+        # Chart options
+        chart_options = {
+            "layout": {
+                "textColor": '#d1d5db',
+                "background": {
+                    "type": 'solid',
+                    "color": '#111827'
+                }
+            },
+            "timeScale": {
+                "timeVisible": True,
+                "secondsVisible": False,
+            }
+        }
+        
+        # Get candlestick data for portfolio
+        portfolio_candlestick = get_portfolio_value_candlestick(assets_data, PERIOD, CANDLE_PERIOD)
+        
+        if portfolio_candlestick:
+            series_candlestick = [{
+                "type": 'Candlestick',
+                "data": portfolio_candlestick,
+                "options": {
+                    "upColor": '#26a69a',
+                    "downColor": '#ef5350',
+                    "borderVisible": False,
+                    "wickUpColor": '#26a69a',
+                    "wickDownColor": '#ef5350'
+                }
+            }]
+            
+            try:
+                renderLightweightCharts([
+                    {
+                        "chart": chart_options,
+                        "series": series_candlestick
+                    }
+                ], 'candlestick_portfolio')
+            except Exception as e:
+                st.error(f"Error rendering portfolio chart: {e}")
+                st.info("Make sure streamlit-lightweight-charts is installed")
+        else:
+            st.info("No data available for the selected period and interval")
+
+        st.markdown("---")
+        sector, region, asset_porfolio_percentage = st.columns(3)
+        
+        with sector:
+            st.subheader("Sector Distribution")
+            # Calculate sector distribution
+            sector_data = defaultdict(float)
+            for asset in assets_data:
+                asset_value = asset.get('purchase_price', 0) * asset.get('quantity', 0)
+                asset_sector = asset.get('sector', 'Unknown')
+                sector_data[asset_sector] += asset_value
+            
+            if sector_data:
+                fig_sector = go.Figure(data=[go.Pie(
+                    labels=list(sector_data.keys()),
+                    values=list(sector_data.values()),
+                    hole=.3,
+                    marker_colors=['#26a69a', '#ef5350', '#4CAF50', '#2196F3', '#FF9800', '#9C27B0', '#00BCD4', '#FFEB3B']
+                )])
+                fig_sector.update_layout(
+                    showlegend=True,
+                    height=350,
+                    margin=dict(l=20, r=20, t=30, b=20)
+                )
+                st.plotly_chart(fig_sector, use_container_width=True)
+            else:
+                st.info("No sector data available")
+        
+        with region:
+            st.subheader("Region Distribution")
+            # Calculate region distribution
+            region_data = defaultdict(float)
+            for asset in assets_data:
+                asset_value = asset.get('purchase_price', 0) * asset.get('quantity', 0)
+                asset_region = asset.get('region', 'Unknown')
+                region_data[asset_region] += asset_value
+            
+            if region_data:
+                fig_region = go.Figure(data=[go.Pie(
+                    labels=list(region_data.keys()),
+                    values=list(region_data.values()),
+                    hole=.3,
+                    marker_colors=['#2196F3', '#4CAF50', '#FF9800', '#9C27B0', '#00BCD4', '#E91E63']
+                )])
+                fig_region.update_layout(
+                    showlegend=True,
+                    height=350,
+                    margin=dict(l=20, r=20, t=30, b=20)
+                )
+                st.plotly_chart(fig_region, use_container_width=True)
+            else:
+                st.info("No region data available")
+        
+        with asset_porfolio_percentage:
+            st.subheader("Asset Distribution")
+            # Calculate individual asset percentage
+            asset_percentages = {}
+            total_value = sum(asset.get('purchase_price', 0) * asset.get('quantity', 0) for asset in assets_data)
+            
+            for asset in assets_data:
+                asset_value = asset.get('purchase_price', 0) * asset.get('quantity', 0)
+                asset_name = f"{asset.get('ticker', 'Unknown')} - {asset.get('name', 'Unknown')}"
+                asset_percentages[asset_name] = asset_value
+            
+            if asset_percentages:
+                fig_assets = go.Figure(data=[go.Pie(
+                    labels=list(asset_percentages.keys()),
+                    values=list(asset_percentages.values()),
+                    hole=.3,
+                    textposition='inside',
+                    textinfo='percent',
+                    marker_colors=['#26a69a', '#ef5350', '#4CAF50', '#2196F3', '#FF9800', '#9C27B0', '#00BCD4', '#FFEB3B', '#E91E63', '#795548']
+                )])
+                fig_assets.update_layout(
+                    showlegend=True,
+                    height=350,
+                    margin=dict(l=20, r=20, t=30, b=20)
+                )
+                st.plotly_chart(fig_assets, use_container_width=True)
+            else:
+                st.info("No asset data available")
+    
+    with news_col:
+        st.subheader("Latest News")
+        
+        # Collect all news from all assets
+        all_news = []
+        for asset in assets_data:
+            asset_id = asset.get('id')
+            asset_ticker = asset.get('ticker')
+            for news_item in asset.get('news', []):
+                news_item['asset_id'] = asset_id
+                news_item['asset_ticker'] = asset_ticker
+                all_news.append(news_item)
+        
+        # Sort by date_published (newest first)
+        all_news.sort(key=lambda x: x.get('date_published', ''), reverse=True)
+        
+        # Display news
+        if all_news:
+            for news_item in all_news[:5]:  # Show top 5 most recent
+                with st.container(border=True):
+                    col1, col2 = st.columns([3, 1])
+                    
+                    with col1:
+                        # Title
+                        st.markdown(f"**{news_item.get('title', 'N/A')}**")
+                        
+                        # Metadata
+                        author = news_item.get('author', 'Unknown')
+                        date = news_item.get('date_published', 'N/A')
+                        ticker = news_item.get('asset_ticker', 'N/A')
+                        st.caption(f"📰 {author} | {ticker} | {date}")
+                        
+                        # Summary
+                        summary = news_item.get('summary', '')
+                        if summary:
+                            st.write(summary)
+                    
+                    with col2:
+                        # Sentiment indicator
+                        sentiment = news_item.get('sentiment', 0)
+                        if sentiment > 0.3:
+                            st.markdown("""
+                                <div style="
+                                    background-color: #4CAF50;
+                                    color: white;
+                                    padding: 4px 4px;
+                                    border-radius: 10px;
+                                    display: inline-block;
+                                    font-weight: bold;
+                                ">
+                                    Positive
+                                </div>
+                            """, unsafe_allow_html=True)
+                            st.caption(f"{sentiment:.2f}")
+                        elif sentiment < -0.3:
+                            st.markdown("""
+                                <div style="
+                                    background-color: #F44336;
+                                    color: white;
+                                    padding: 4px 4px;
+                                    border-radius: 10px;
+                                    display: inline-block;
+                                    font-weight: bold;
+                                ">
+                                    Negative
+                                </div>
+                            """, unsafe_allow_html=True)
+                            st.caption(f"{sentiment:.2f}")
+                        else:
+                            st.markdown("""
+                                <div style="
+                                    background-color: #9E9E9E;
+                                    color: white;
+                                    padding: 4px 4px;
+                                    border-radius: 10px;
+                                    display: inline-block;
+                                    font-weight: bold;
+                                ">
+                                    Neutral
+                                </div>
+                            """, unsafe_allow_html=True)
+                            st.caption(f"{sentiment:.2f}")
+                    
+                    # Show content in expandable section
+                    if news_item.get('content', ''):
+                        with st.expander("Read full article"):
+                            st.write(news_item.get('content', 'No content available'))
+        else:
+            st.info("No news available yet")
 
     if st.button("Update Assets Data"):
         # Convert database dictionaries to Asset objects
+        assets_data = dbManager.get_all_assets()  # Refresh from database
         assets_objects = []
         for asset_dict in assets_data:
             asset_obj = Asset(
@@ -26,9 +435,167 @@ def main():
             assets_objects.append(asset_obj)
         
         update_assets_loop(assets=assets_objects, db_manager=dbManager)
-        assets_data = dbManager.get_all_assets()  # Refresh data after update
-
+        st.success("Assets updated successfully!")
+        st.rerun()  # Rerun to refresh the display
+    
+   
+    
+    st.subheader(f"Portfolio Assets ({len(assets_data)} total)")
+    
+    # Create tabs for each asset to show individual candlestick charts
+    if assets_data:
+        tabs = st.tabs([f"{asset.get('ticker')} - {asset.get('name')}" for asset in assets_data])
+        
+        for idx, (tab, asset) in enumerate(zip(tabs, assets_data)):
+            with tab:
+                col1, col2 = st.columns([2, 1])
+                
+                with col1:
+                    st.markdown(f"**{asset.get('name')}** ({asset.get('ticker')})")
+                    st.write(f"Quantity: {asset.get('quantity')}")
+                    st.write(f"Purchase Price: ${asset.get('purchase_price'):.2f}")
+                    st.write(f"Sector: {asset.get('sector', 'N/A')}")
+                    st.write(f"Region: {asset.get('region', 'N/A')}")
+                
+                with col2:
+                    if asset.get('pastYearPerformance'):
+                        perf = asset.get('pastYearPerformance') * 100
+                        if perf > 0:
+                            st.metric("1Y Performance", f"{perf:.2f}%", delta=f"+{perf:.2f}%", delta_color="normal")
+                        else:
+                            st.metric("1Y Performance", f"{perf:.2f}%", delta=f"{perf:.2f}%", delta_color="inverse")
+                
+                # Render candlestick chart for this asset
+                asset_candlestick = get_candlestick_data(asset.get('ticker'), PERIOD, CANDLE_PERIOD)
+                
+                if asset_candlestick:
+                    series_asset = [{
+                        "type": 'Candlestick',
+                        "data": asset_candlestick,
+                        "options": {
+                            "upColor": '#26a69a',
+                            "downColor": '#ef5350',
+                            "borderVisible": False,
+                            "wickUpColor": '#26a69a',
+                            "wickDownColor": '#ef5350'
+                        }
+                    }]
+                    
+                    chart_options = {
+                        "layout": {
+                            "textColor": '#d1d5db',
+                            "background": {
+                                "type": 'solid',
+                                "color": '#111827'
+                            }
+                        },
+                        "timeScale": {
+                            "timeVisible": True,
+                            "secondsVisible": False,
+                        }
+                    }
+                    
+                    try:
+                        renderLightweightCharts([
+                            {
+                                "chart": chart_options,
+                                "series": series_asset
+                            }
+                        ], f'candlestick_{idx}')
+                    except Exception as e:
+                        st.error(f"Error rendering chart for {asset.get('ticker')}: {e}")
+                else:
+                    st.warning(f"No data available for {asset.get('ticker')} in the selected period")
+    else:
+        st.info("No assets in portfolio. Add one using the sidebar button.")
+    
+    st.divider()
+    st.subheader("Raw Data")
     st.write(assets_data)
+    
+    # Detailed News Section
+    st.divider()
+    st.subheader("📰 Detailed News Feed")
+    
+    # Collect all news from all assets
+    all_news_detailed = []
+    for asset in assets_data:
+        asset_id = asset.get('id')
+        asset_ticker = asset.get('ticker')
+        asset_name = asset.get('name')
+        for news_item in asset.get('news', []):
+            news_item['asset_id'] = asset_id
+            news_item['asset_ticker'] = asset_ticker
+            news_item['asset_name'] = asset_name
+            all_news_detailed.append(news_item)
+    
+    # Sort by date_published (newest first)
+    all_news_detailed.sort(key=lambda x: x.get('date_published', ''), reverse=True)
+    
+    if all_news_detailed:
+        # Filter options
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            selected_sentiment = st.multiselect("Filter by Sentiment", 
+                                               ["Positive", "Neutral", "Negative"], 
+                                               default=["Positive", "Neutral", "Negative"])
+        with col2:
+            selected_ticker = st.multiselect("Filter by Asset", 
+                                            list(set([n.get('asset_ticker') for n in all_news_detailed])),
+                                            default=list(set([n.get('asset_ticker') for n in all_news_detailed])))
+        
+        # Filter news based on selections
+        filtered_news = []
+        for news_item in all_news_detailed:
+            sentiment = news_item.get('sentiment', 0)
+            if sentiment > 0.3:
+                sentiment_label = "Positive"
+            elif sentiment < -0.3:
+                sentiment_label = "Negative"
+            else:
+                sentiment_label = "Neutral"
+            
+            if sentiment_label in selected_sentiment and news_item.get('asset_ticker') in selected_ticker:
+                filtered_news.append(news_item)
+        
+        # Display filtered news
+        for idx, news_item in enumerate(filtered_news):
+            with st.container(border=True):
+                # Header with sentiment
+                col1, col2, col3 = st.columns([2, 2, 1])
+                
+                with col1:
+                    st.markdown(f"**{news_item.get('title', 'N/A')}**")
+                
+                with col2:
+                    ticker = news_item.get('asset_ticker', 'N/A')
+                    name = news_item.get('asset_name', 'N/A')
+                    st.caption(f"📊 {ticker} - {name}")
+                
+                with col3:
+                    sentiment = news_item.get('sentiment', 0)
+                    if sentiment > 0.3:
+                        st.markdown("🟢 **+{:.2f}**".format(sentiment))
+                    elif sentiment < -0.3:
+                        st.markdown("🔴 **{:.2f}**".format(sentiment))
+                    else:
+                        st.markdown("⚪ **{:.2f}**".format(sentiment))
+                
+                # Metadata
+                author = news_item.get('author', 'Unknown')
+                date = news_item.get('date_published', 'N/A')
+                st.caption(f"📰 {author} | Published: {date}")
+                
+                # Summary
+                summary = news_item.get('summary', '')
+                if summary:
+                    st.info(f"**Summary:** {summary}")
+                
+                # Full content in expander
+                with st.expander("Read full article"):
+                    st.write(news_item.get('content', 'No content available'))
+    else:
+        st.info("No news available for your portfolio yet.")
 
 
 if __name__ == "__main__":

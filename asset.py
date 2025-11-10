@@ -2,6 +2,7 @@ from transformers import BertTokenizer, BertForSequenceClassification
 from transformers import pipeline
 import yfinance as yf
 from newspaper import Article
+from etf_holdings import get_etf_holdings
 
 finbert = BertForSequenceClassification.from_pretrained('yiyanghkust/finbert-tone',num_labels=3)
 tokenizer = BertTokenizer.from_pretrained('yiyanghkust/finbert-tone')
@@ -59,7 +60,14 @@ class Asset:
         self.isin = isin
         self.ticker = ticker
         self.purchase_price = purchase_price
-        self.current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
+        
+        # Safely get current price
+        try:
+            self.current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
+        except Exception as e:
+            print(f"Warning: Could not get current price for {ticker}: {e}")
+            self.current_price = None
+        
         self.current_pnl = (self.current_price - self.purchase_price) * quantity if self.current_price is not None else None
         self.current_pnl_percentage = ((self.current_price - self.purchase_price) / self.purchase_price) * 100 if self.current_price is not None else None
         self.quantity = quantity
@@ -75,44 +83,85 @@ class Asset:
         self.get_news()  # Fetch news during initialization
 
     def get_name_from_ticker(self, ticker):
-        asset = yf.Ticker(ticker)
-        return asset.info.get('shortName', 'Unknown Asset')
+        try:
+            asset = yf.Ticker(ticker)
+            return asset.info.get('shortName', 'Unknown Asset')
+        except Exception as e:
+            print(f"Warning: Could not get name for {ticker}: {e}")
+            return ticker
     
     def check_if_etf(self):
-        asset = yf.Ticker(self.ticker)
-        return asset.info.get('quoteType', '') == 'ETF'
+        try:
+            asset = yf.Ticker(self.ticker)
+            return asset.info.get('quoteType', '') == 'ETF'
+        except Exception as e:
+            print(f"Warning: Could not check if {self.ticker} is ETF: {e}")
+            return False
     
     def get_sector(self):
-        asset = yf.Ticker(self.ticker)
-        return asset.info.get('sector', 'Unknown Sector')
+        try:
+            asset = yf.Ticker(self.ticker)
+            return asset.info.get('sector', 'Unknown Sector')
+        except Exception as e:
+            print(f"Warning: Could not get sector for {self.ticker}: {e}")
+            return 'Unknown Sector'
     
     def get_region(self):
-        asset = yf.Ticker(self.ticker)
-        return asset.info.get('region', 'Unknown Region')
+        try:
+            asset = yf.Ticker(self.ticker)
+            return asset.info.get('region', 'Unknown Region')
+        except Exception as e:
+            print(f"Warning: Could not get region for {self.ticker}: {e}")
+            return 'Unknown Region'
     
     def get_past_year_performance(self):
-        asset = yf.Ticker(self.ticker)
-        hist = asset.history(period="1y")
-        if hist.empty:
+        try:
+            asset = yf.Ticker(self.ticker)
+            hist = asset.history(period="1y")
+            if hist.empty:
+                return None
+            start_price = hist['Close'][0]
+            end_price = hist['Close'][-1]
+            return (end_price - start_price) / start_price
+        except Exception as e:
+            print(f"Warning: Could not get past year performance for {self.ticker}: {e}")
             return None
-        start_price = hist['Close'][0]
-        end_price = hist['Close'][-1]
-        return (end_price - start_price) / start_price
     
     def get_past_5year_performance(self):
-        asset = yf.Ticker(self.ticker)
-        hist = asset.history(period="5y")
-        if hist.empty:
+        try:
+            asset = yf.Ticker(self.ticker)
+            hist = asset.history(period="5y")
+            if hist.empty:
+                return None
+            start_price = hist['Close'][0]
+            end_price = hist['Close'][-1]
+            return (end_price - start_price) / start_price
+        except Exception as e:
+            print(f"Warning: Could not get past 5-year performance for {self.ticker}: {e}")
             return None
-        start_price = hist['Close'][0]
-        end_price = hist['Close'][-1]
-        return (end_price - start_price) / start_price
     
     def get_top_10_holdings(self):
-        asset = yf.Ticker(self.ticker)
-        holdings = asset.info.get('holdings', [])
-        top_10 = sorted(holdings, key=lambda x: x.get('holdingPercent', 0), reverse=True)[:10]
-        return [(h.get('symbol', 'Unknown'), h.get('holdingPercent', 0)) for h in top_10]
+        """
+        Get top 10 holdings for ETF using multiple fallback methods
+        """
+        try:
+            # Use the new ETF holdings fetcher with multiple fallback methods
+            holdings = get_etf_holdings(
+                ticker=self.ticker,
+                isin=self.isin if hasattr(self, 'isin') else None,
+                etf_name=self.name if hasattr(self, 'name') else None
+            )
+            
+            if holdings and len(holdings) > 0:
+                return holdings
+            
+            # If all methods fail, return None
+            print(f"Could not fetch holdings for {self.ticker}")
+            return None
+            
+        except Exception as e:
+            print(f"Error getting holdings for {self.ticker}: {e}")
+            return None
 
     def get_news(self):
         # find latest news for the asset if etf append also news for top 10 holdings
@@ -120,6 +169,7 @@ class Asset:
         try:
             news_items = asset.news
             for item in news_items:
+                print('item:',item)
                 content = item.get('content', item)  # Fallback to item if no 'content' key
 
                 text = ''
@@ -131,7 +181,7 @@ class Asset:
                     article.parse()
                     text = article.text
                 except Exception as e:
-                    print(f"Warning: Could not fetch article text for {holding}: {e}")
+                    print(f"Warning: Could not fetch article text for {self.ticker}: {e}")
 
                 news = News(
                     title=content.get('title', ''),
