@@ -85,7 +85,7 @@ if __name__ == "__main__":
     
     while start_date < today:
         print(f"Collecting data for date: {start_date}")
-        df = get_random_ticker_from_github(start_date)
+        df = get_random_ticker_from_github(start_date, 64)
         
         if not df.empty:
             # append to csv
