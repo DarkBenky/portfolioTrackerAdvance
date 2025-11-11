@@ -6,26 +6,40 @@ import pandas as pd
 from datetime import datetime, timedelta
 
 
-def get_candlestick_data(ticker, period="1y", interval="1d"):
+class ChartSeries:
     """
-    Fetch OHLC data from yfinance for a ticker and format it for candlestick chart.
+    Wrapper for lightweight-charts series configuration.
     
     Args:
-        ticker: Stock ticker symbol
-        period: Period to fetch data for (e.g., "1mo", "3mo", "6mo", "1y", "5y", "10y", "ytd", "max")
-        interval: Candle interval (e.g., "1d", "5d", "1wk", "1mo", "4h")
+        chart_type: Chart type - 'Candlestick', 'Line', 'Area', 'Histogram', 'Bar', 'Baseline'
+        data: List of data points. Format depends on chart type:
+            - Candlestick/Bar: [{"time": timestamp, "open": float, "high": float, "low": float, "close": float}]
+            - Line/Area/Baseline: [{"time": timestamp, "value": float}]
+            - Histogram: [{"time": timestamp, "value": float, "color": "optional"}]
+        options: Dict of series options (colors, line widths, etc.)
+        price_scale: Optional dict for price scale configuration
     
-    Returns:
-        List of candlestick data points formatted for streamlit-lightweight-charts
+    Example:
+        area = ChartSeries('Area', area_data, {
+            'topColor': 'rgba(38, 166, 154, 0.15)',
+            'bottomColor': 'rgba(38, 166, 154, 0.05)',
+            'lineColor': 'rgba(38, 166, 154, 0.4)',
+            'lineWidth': 1
+        })
     """
+    def __init__(self, chart_type, data, options=None, price_scale=None):
+        self.type = chart_type
+        self.data = data
+        self.options = options or {}
+        self.price_scale = price_scale
+
+def get_candlestick_data(ticker, period="1y", interval="1d"):
     try:
-        # Fetch historical data
         data = yf.download(ticker, period=period, interval=interval, progress=False)
         
         if data.empty:
             return []
         
-        # Format data for candlestick chart
         candlestick_data = []
         for idx, row in data.iterrows():
             timestamp = int(idx.timestamp())
@@ -44,20 +58,64 @@ def get_candlestick_data(ticker, period="1y", interval="1d"):
         return []
 
 
-def get_portfolio_value_candlestick(assets_data, period="1y", interval="1d"):
-    """
-    Calculate portfolio value over time and format as candlestick data.
+def create_performance_area(candlestick_data, reference_price):
+    if not candlestick_data or not reference_price:
+        return None
     
-    Args:
-        assets_data: List of asset dictionaries from database
-        period: Period to fetch data for
-        interval: Candle interval
+    line_data = []
+    for candle in candlestick_data:
+        line_data.append({
+            "time": candle['time'],
+            "value": float(reference_price)
+        })
     
-    Returns:
-        List of candlestick data points for portfolio value
-    """
+    current_value = candlestick_data[-1]['close'] if candlestick_data else reference_price
+    is_positive = current_value >= reference_price
+    
+    color_config = {
+        "color": 'rgba(100, 100, 100, 0.8)' if is_positive else 'rgba(100, 100, 100, 0.8)',
+        "lineWidth": 2,
+        "lineStyle": 2,
+        "crosshairMarkerVisible": False,
+        "lastValueVisible": True,
+        "priceLineVisible": False
+    }
+    
+    return ChartSeries('Line', line_data, color_config)
+
+
+def build_chart_series(candlestick_data, additional_series=None):
+    series = []
+    
+    if candlestick_data:
+        series.append({
+            "type": 'Candlestick',
+            "data": candlestick_data,
+            "options": {
+                "upColor": '#26a69a',
+                "downColor": '#ef5350',
+                "borderVisible": False,
+                "wickUpColor": '#26a69a',
+                "wickDownColor": '#ef5350'
+            }
+        })
+    
+    if additional_series:
+        for chart_series in additional_series:
+            series_dict = {
+                "type": chart_series.type,
+                "data": chart_series.data,
+                "options": chart_series.options
+            }
+            if chart_series.price_scale:
+                series_dict["priceScale"] = chart_series.price_scale
+            series.append(series_dict)
+    
+    return series
+
+
+def get_portfolio_value_candlestick(assets_data, period="1y", interval="1d", additional_series=None, include_performance_area=True):
     try:
-        # Create a date range based on period
         end_date = datetime.now()
         if period == "1mo":
             start_date = end_date - timedelta(days=30)
@@ -75,18 +133,21 @@ def get_portfolio_value_candlestick(assets_data, period="1y", interval="1d"):
             start_date = end_date - timedelta(days=3650)
         elif period == "ytd":
             start_date = datetime(end_date.year, 1, 1)
-        else:  # max
+        else:
             start_date = end_date - timedelta(days=10000)
         
-        # Collect all historical data for all assets
         all_data = {}
+        total_purchase_value = 0
         
         for asset in assets_data:
             ticker = asset.get('ticker')
             quantity = asset.get('quantity', 0)
+            purchase_price = asset.get('purchase_price', 0)
             
             if not ticker or quantity == 0:
                 continue
+            
+            total_purchase_value += purchase_price * quantity
             
             try:
                 hist = yf.download(ticker, start=start_date, end=end_date, interval=interval, progress=False)
@@ -101,7 +162,6 @@ def get_portfolio_value_candlestick(assets_data, period="1y", interval="1d"):
                             'open': [], 'high': [], 'low': [], 'close': [], 'date': idx
                         }
                     
-                    # Asset position values
                     quantity_float = float(quantity)
                     all_data[date_key]['open'].append(float(row['Open']) * quantity_float)
                     all_data[date_key]['high'].append(float(row['High']) * quantity_float)
@@ -112,7 +172,6 @@ def get_portfolio_value_candlestick(assets_data, period="1y", interval="1d"):
                 print(f"Warning: Could not fetch data for {ticker}: {e}")
                 continue
         
-        # Calculate OHLC for portfolio (sum of all assets at each time point)
         candlestick_data = []
         sorted_dates = sorted(all_data.keys())
         
@@ -128,7 +187,6 @@ def get_portfolio_value_candlestick(assets_data, period="1y", interval="1d"):
             
             timestamp = int(date_obj.timestamp())
             
-            # Sum across all assets for portfolio OHLC
             portfolio_open = float(sum(opens))
             portfolio_high = float(sum(highs))
             portfolio_low = float(sum(lows))
@@ -142,7 +200,14 @@ def get_portfolio_value_candlestick(assets_data, period="1y", interval="1d"):
                 "close": portfolio_close,
             })
         
-        return candlestick_data
+        if include_performance_area and candlestick_data and total_purchase_value > 0:
+            perf_area = create_performance_area(candlestick_data, total_purchase_value)
+            if perf_area:
+                if additional_series is None:
+                    additional_series = []
+                additional_series.insert(0, perf_area)
+        
+        return build_chart_series(candlestick_data, additional_series)
     
     except Exception as e:
         print(f"Error calculating portfolio value: {e}")
@@ -151,18 +216,7 @@ def get_portfolio_value_candlestick(assets_data, period="1y", interval="1d"):
         return []
 
 
-def get_individual_asset_candlestick(asset, period="1y", interval="1d"):
-    """
-    Get candlestick data for an individual asset weighted by quantity.
-    
-    Args:
-        asset: Asset dictionary from database
-        period: Period to fetch data for
-        interval: Candle interval
-    
-    Returns:
-        List of candlestick data points weighted by asset quantity
-    """
+def get_individual_asset_candlestick(asset, period="1y", interval="1d", additional_series=None, include_performance_area=True):
     ticker = asset.get('ticker')
     quantity = float(asset.get('quantity', 1))
     purchase_price = float(asset.get('purchase_price', 0))
@@ -170,7 +224,6 @@ def get_individual_asset_candlestick(asset, period="1y", interval="1d"):
     try:
         candlestick_data = get_candlestick_data(ticker, period, interval)
         
-        # Weight by quantity for position value
         weighted_data = []
         for candle in candlestick_data:
             weighted_data.append({
@@ -181,7 +234,15 @@ def get_individual_asset_candlestick(asset, period="1y", interval="1d"):
                 "close": float(candle['close'] * quantity),
             })
         
-        return weighted_data
+        if include_performance_area and weighted_data:
+            reference_value = purchase_price * quantity
+            perf_area = create_performance_area(weighted_data, reference_value)
+            if perf_area:
+                if additional_series is None:
+                    additional_series = []
+                additional_series.insert(0, perf_area)
+        
+        return build_chart_series(weighted_data, additional_series)
     
     except Exception as e:
         print(f"Error getting candlestick data for {ticker}: {e}")

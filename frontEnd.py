@@ -212,33 +212,28 @@ def main():
                     "color": '#111827'
                 }
             },
+            "grid": {
+                "vertLines": {
+                    "visible": False
+                },
+                "horzLines": {
+                    "visible": False
+                }
+            },
             "timeScale": {
                 "timeVisible": True,
                 "secondsVisible": False,
             }
         }
         
-        # Get candlestick data for portfolio
-        portfolio_candlestick = get_portfolio_value_candlestick(assets_data, PERIOD, CANDLE_PERIOD)
+        series_data = get_portfolio_value_candlestick(assets_data, PERIOD, CANDLE_PERIOD)
         
-        if portfolio_candlestick:
-            series_candlestick = [{
-                "type": 'Candlestick',
-                "data": portfolio_candlestick,
-                "options": {
-                    "upColor": '#26a69a',
-                    "downColor": '#ef5350',
-                    "borderVisible": False,
-                    "wickUpColor": '#26a69a',
-                    "wickDownColor": '#ef5350'
-                }
-            }]
-            
+        if series_data:
             try:
                 renderLightweightCharts([
                     {
                         "chart": chart_options,
-                        "series": series_candlestick
+                        "series": series_data
                     }
                 ], 'candlestick_portfolio')
             except Exception as e:
@@ -465,28 +460,23 @@ def main():
                         else:
                             st.metric("1Y Performance", f"{perf:.2f}%", delta=f"{perf:.2f}%", delta_color="inverse")
                 
-                # Render candlestick chart for this asset
-                asset_candlestick = get_candlestick_data(asset.get('ticker'), PERIOD, CANDLE_PERIOD)
+                series_asset = get_individual_asset_candlestick(asset, PERIOD, CANDLE_PERIOD)
                 
-                if asset_candlestick:
-                    series_asset = [{
-                        "type": 'Candlestick',
-                        "data": asset_candlestick,
-                        "options": {
-                            "upColor": '#26a69a',
-                            "downColor": '#ef5350',
-                            "borderVisible": False,
-                            "wickUpColor": '#26a69a',
-                            "wickDownColor": '#ef5350'
-                        }
-                    }]
-                    
+                if series_asset:
                     chart_options = {
                         "layout": {
                             "textColor": '#d1d5db',
                             "background": {
                                 "type": 'solid',
                                 "color": '#111827'
+                            }
+                        },
+                        "grid": {
+                            "vertLines": {
+                                "visible": False
+                            },
+                            "horzLines": {
+                                "visible": False
                             }
                         },
                         "timeScale": {
