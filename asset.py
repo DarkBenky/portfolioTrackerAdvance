@@ -89,6 +89,39 @@ class Asset:
         except Exception as e:
             print(f"Warning: Could not get name for {ticker}: {e}")
             return ticker
+
+    def current_day_change(self):
+        try:
+            asset = yf.Ticker(self.ticker)
+            hist = asset.history(period="2d")
+            if hist.empty or len(hist) < 2:
+                return None
+            yesterday_close = hist['Close'][-2]
+            today_close = hist['Close'][-1]
+            return today_close - yesterday_close
+        except Exception as e:
+            print(f"Warning: Could not get current day change for {self.ticker}: {e}")
+            return None
+
+    def total_pnl(self):
+        if self.current_price is not None:
+            return (self.current_price - self.purchase_price) * self.quantity
+        return None
+    
+    def total_pnl_percentage(self):
+        if self.current_price is not None:
+            return ((self.current_price - self.purchase_price) / self.purchase_price) * 100
+        return None
+    
+    def current_day_change_percentage(self):
+        try:
+            change = self.current_day_change()
+            if change is None or self.current_price is None:
+                return None
+            return (change / (self.current_price - change)) * 100
+        except Exception as e:
+            print(f"Warning: Could not get current day change percentage for {self.ticker}: {e}")
+            return None
     
     def check_if_etf(self):
         try:
@@ -259,6 +292,12 @@ class Asset:
     def __repr__(self):
         return f"Asset(name={self.name}, ticker={self.ticker}, isin={self.isin}, purchase_price={self.purchase_price}, quantity={self.quantity}, date={self.date}, exchange={self.exchange}, etf={self.etf}, sector={self.sector}, region={self.region}, pastYearPerformance={self.pastYearPerformance}, past5YearPerformance={self.past5YearPerformance}, top10_holdings={self.top10_holdings}, news_count={len(self.news)})"
     
+    def current_value(self):
+        self.current_price = yf.Ticker(self.ticker).info.get('regularMarketPrice', None)
+        if self.current_price is not None:
+            return self.current_price * self.quantity
+        return None
+
     def to_dict(self):
         return {
             "name": self.name,

@@ -17,7 +17,6 @@ def search_ticker_info(identifier, search_type="ticker"):
     """
     try:
         if search_type == "ticker":
-            # For ticker, try common exchange suffixes
             exchanges = ["", ".L", ".TO", ".SW", ".PA", ".DE", ".HK", ".AX", ".T"]
             results = []
             
@@ -35,15 +34,14 @@ def search_ticker_info(identifier, search_type="ticker"):
                             'exchange': info.get('exchange', 'Unknown'),
                             'isin': info.get('isin', 'N/A'),
                             'currency': info.get('currency', 'USD'),
-                            'type': info.get('quoteType', 'Unknown')
+                            'type': info.get('quoteType', 'Unknown'),
+                            'price': info.get('regularMarketPrice', 'N/A')
                         })
                 except:
                     continue
             
             return results
-        else:  # ISIN
-            # For ISIN, we need to search differently
-            # This is a simplified approach - you might want to use a more sophisticated API
+        else:
             try:
                 ticker_obj = yf.Ticker(identifier)
                 info = ticker_obj.info
@@ -55,7 +53,8 @@ def search_ticker_info(identifier, search_type="ticker"):
                         'exchange': info.get('exchange', 'Unknown'),
                         'isin': identifier,
                         'currency': info.get('currency', 'USD'),
-                        'type': info.get('quoteType', 'Unknown')
+                        'type': info.get('quoteType', 'Unknown'),
+                        'price': info.get('regularMarketPrice', 'N/A')
                     }]
             except:
                 pass
@@ -95,7 +94,7 @@ def main():
         )
         
         # Search button
-        if st.button("🔍 Search", key="search_btn"):
+        if st.button("Search", key="search_btn"):
             if search_query.strip():
                 with st.spinner(f"Searching for {search_query}..."):
                     results = search_ticker_info(
@@ -137,6 +136,7 @@ def main():
 - **Exchange:** {selected['exchange']}
 - **ISIN:** {selected['isin']}
 - **Currency:** {selected['currency']}
+- **Price:** {selected['price']}
             """)
         
         # Asset purchase form
@@ -157,7 +157,7 @@ def main():
                 quantity = st.number_input("Quantity", min_value=1, step=1, value=1, key="form_quantity")
                 date = st.date_input("Purchase Date", key="form_date")
                 
-                submitted = st.form_submit_button("✅ Add to Portfolio")
+                submitted = st.form_submit_button("Add to Portfolio")
                 
                 if submitted:
                     try:
@@ -180,7 +180,7 @@ def main():
                         with st.spinner("Saving asset to database..."):
                             asset_id = dbManager.save_asset(new_asset)
                         
-                        st.success(f"✅ Asset {selected['ticker']} added successfully!")
+                        st.success(f"Asset {selected['ticker']} added successfully!")
                         
                         # Clear search results
                         st.session_state.search_results = []
@@ -192,7 +192,7 @@ def main():
                         st.rerun()
                         
                     except Exception as e:
-                        st.error(f"❌ Error adding asset: {str(e)}")
+                        st.error(f"Error adding asset: {str(e)}")
                         print(f"Error details: {e}")
                         import traceback
                         traceback.print_exc()
@@ -323,6 +323,234 @@ def main():
                 st.plotly_chart(fig_assets, use_container_width=True)
             else:
                 st.info("No asset data available")
+
+        st.markdown("---")
+        st.subheader("Portfolio Assets")
+        
+        # Header row
+        with st.container():
+            small_chart, ticker_col, value_col, total_pnl_col, total_pnl_pct_col, current_day_change_value_col, current_day_change_pct_col = st.columns([1, 1, 1, 1, 1, 1, 1])
+            
+            with small_chart:
+                st.markdown("**Chart**")
+            with ticker_col:
+                st.markdown("**Ticker**")
+            with value_col:
+                st.markdown("**Value**")
+            with total_pnl_col:
+                st.markdown("**Total P/L**")
+            with total_pnl_pct_col:
+                st.markdown("**Total P/L %**")
+            with current_day_change_value_col:
+                st.markdown("**Day Change**")
+            with current_day_change_pct_col:
+                st.markdown("**Day Change %**")
+        
+        st.divider()
+        
+        # Asset rows
+        for asset in assets_data:
+            asset_obj = Asset(
+                ticker=asset['ticker'],
+                isin=asset['isin'],
+                purchase_price=asset['purchase_price'],
+                quantity=asset['quantity'],
+                date=asset['date'],
+                exchange=asset['exchange']
+            )
+            
+            # Main row with metrics
+            with st.container():
+                small_chart, ticker_col, value_col, total_pnl_col, total_pnl_pct_col, current_day_change_value_col, current_day_change_pct_col = st.columns([1, 1, 1, 1, 1, 1, 1])
+                
+                with small_chart:
+                    try:
+                        hist = yf.Ticker(asset['ticker']).history(period="3mo", interval="4h")
+                        if not hist.empty:
+                            chart_data = hist['Close'].values.tolist()
+                            spark_color = '#4CAF50' if chart_data[-1] >= chart_data[0] else '#F44336'
+                            
+                            # Calculate min and max for the range
+                            min_price = min(chart_data)
+                            max_price = max(chart_data)
+                            
+                            fig_spark = go.Figure()
+                            fig_spark.add_trace(go.Scatter(
+                                y=chart_data,
+                                mode='lines',
+                                line=dict(color=spark_color, width=1.5),
+                                fill='tozeroy',
+                                fillcolor=f'rgba({int(spark_color[1:3], 16)}, {int(spark_color[3:5], 16)}, {int(spark_color[5:7], 16)}, 0.2)'
+                            ))
+                            fig_spark.update_layout(
+                                showlegend=False,
+                                height=32,
+                                margin=dict(l=0, r=0, t=0, b=0),
+                                xaxis=dict(visible=False),
+                                yaxis=dict(
+                                    visible=False,
+                                    range=[min_price, max_price]  # Set exact range to min-max
+                                ),
+                                paper_bgcolor='rgba(0,0,0,0)',
+                                plot_bgcolor='rgba(0,0,0,0)'
+                            )
+                            st.plotly_chart(fig_spark, use_container_width=True, key=f"spark_{asset['ticker']}")
+                    except:
+                        st.write("—")
+                
+                with ticker_col:
+                    st.markdown(f"**{asset.get('ticker', 'N/A')}**")
+                
+                with value_col:
+                    st.markdown(f"${asset_obj.current_value():,.2f}")
+                
+                with total_pnl_col:
+                    pnl = asset_obj.total_pnl()
+                    if pnl >= 0:
+                        st.markdown(f"<span style='color: #4CAF50;'>+${pnl:,.2f}</span>", unsafe_allow_html=True)
+                    else:
+                        st.markdown(f"<span style='color: #F44336;'>-${-pnl:,.2f}</span>", unsafe_allow_html=True)
+                
+                with total_pnl_pct_col:
+                    pnl_pct = asset_obj.total_pnl_percentage()
+                    if pnl_pct >= 0:
+                        st.markdown(f"<span style='color: #4CAF50;'>+{pnl_pct:.2f}%</span>", unsafe_allow_html=True)
+                    else:
+                        st.markdown(f"<span style='color: #F44336;'>{pnl_pct:.2f}%</span>", unsafe_allow_html=True)
+                
+                with current_day_change_value_col:
+                    day_change = asset_obj.current_day_change()
+                    if day_change >= 0:
+                        st.markdown(f"<span style='color: #4CAF50;'>+${day_change:,.2f}</span>", unsafe_allow_html=True)
+                    else:
+                        st.markdown(f"<span style='color: #F44336;'>-${-day_change:,.2f}</span>", unsafe_allow_html=True)
+                
+                with current_day_change_pct_col:
+                    day_change_pct = asset_obj.current_day_change_percentage()
+                    if day_change_pct >= 0:
+                        st.markdown(f"<span style='color: #4CAF50;'>+{day_change_pct:.2f}%</span>", unsafe_allow_html=True)
+                    else:
+                        st.markdown(f"<span style='color: #F44336;'>{day_change_pct:.2f}%</span>", unsafe_allow_html=True)
+            
+            # Expandable details section
+            with st.expander(f"View details for {asset.get('ticker', 'N/A')}", expanded=True):
+                # Candlestick chart for individual asset
+                st.subheader(f"{asset.get('name', 'N/A')} Price Chart")
+                
+                with st.spinner("Loading chart data..."):
+                    series_asset = get_individual_asset_candlestick(asset, PERIOD, CANDLE_PERIOD)
+                
+                if series_asset and len(series_asset) > 0:
+                    # Create a container with explicit space for the chart
+                    chart_container = st.container()
+                    with chart_container:
+                        chart_options = {
+                            "layout": {
+                                "textColor": '#d1d5db',
+                                "background": {
+                                    "type": 'solid',
+                                    "color": '#111827'
+                                }
+                            },
+                            "grid": {
+                                "vertLines": {
+                                    "visible": False
+                                },
+                                "horzLines": {
+                                    "visible": False
+                                }
+                            },
+                            "timeScale": {
+                                "timeVisible": True,
+                                "secondsVisible": False,
+                            },
+                            "height": 500
+                        }
+                        
+                        try:
+                            renderLightweightCharts([
+                                {
+                                    "chart": chart_options,
+                                    "series": series_asset
+                                }
+                            ], f'detail_{asset["ticker"]}_{asset.get("id", "0")}')
+                        except Exception as e:
+                            st.error(f"Error rendering chart: {e}")
+                            import traceback
+                            st.code(traceback.format_exc())
+                else:
+                    st.warning(f"No chart data available")
+                
+                st.markdown("---")
+
+                # Collect news for this specific asset
+                all_news = []
+                current_ticker = asset.get('ticker')
+                for news_item in asset.get('news', []):
+                    all_news.append(news_item)
+                
+                # Sort by date_published (newest first)
+                all_news.sort(key=lambda x: x.get('date_published', ''), reverse=True)
+                
+                # Display news in 3-column grid
+                if all_news:
+                    st.subheader("Recent News")
+                    # Process news in groups of 3
+                    for i in range(0, min(len(all_news), 9), 3):
+                        cols = st.columns(3)
+                        for col_idx, col in enumerate(cols):
+                            news_idx = i + col_idx
+                            if news_idx < len(all_news):
+                                news_item = all_news[news_idx]
+                                with col:
+                                    with st.container(border=True):
+                                        # Title
+                                        st.markdown(f"**{news_item.get('title', 'N/A')[:80]}...**" if len(news_item.get('title', '')) > 80 else f"**{news_item.get('title', 'N/A')}**")
+                                        
+                                        # Sentiment indicator
+                                        sentiment = news_item.get('sentiment', 0)
+                                        if sentiment > 0.3:
+                                            st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                                        elif sentiment < -0.3:
+                                            st.markdown(f"<span style='color: #F44336; font-weight: bold;'>Negative ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                                        else:
+                                            st.markdown(f"<span style='color: #9E9E9E; font-weight: bold;'>Neutral ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                                        
+                                        # Metadata
+                                        author = news_item.get('author', 'Unknown')
+                                        date = news_item.get('date_published', 'N/A')
+                                        st.caption(f"📰 {author}")
+                                        st.caption(f"{date}")
+                                        
+                                        # Summary
+                                        summary = news_item.get('summary', '')
+                                        if summary:
+                                            st.caption(summary[:150] + "..." if len(summary) > 150 else summary)
+                                        
+                                        # Show content in expandable section
+                                        if news_item.get('content', ''):
+                                            with st.expander("Read more"):
+                                                st.write(news_item.get('content', 'No content available'))
+                    
+                st.markdown("---")
+                st.header(f"Details for {asset.get('ticker', 'N/A')}")
+                detail_col1, detail_col2, detail_col3 = st.columns(3)
+                with detail_col1:
+                    st.write(f"**Name:** {asset.get('name', 'N/A')}")
+                    st.write(f"**Purchase Price:** ${asset.get('purchase_price', 0):.2f}")
+                    st.write(f"**Quantity:** {asset.get('quantity', 0)}")
+                with detail_col2:
+                    st.write(f"**Sector:** {asset.get('sector', 'N/A')}")
+                    st.write(f"**Region:** {asset.get('region', 'N/A')}")
+                    st.write(f"**ISIN:** {asset.get('isin', 'N/A')}")
+                with detail_col3:
+                    st.write(f"**Exchange:** {asset.get('exchange', 'N/A')}")
+                    st.write(f"**Purchase Date:** {asset.get('date', 'N/A')}")
+            
+            st.divider()
+
+
+        st.write("here")
     
     with news_col:
         st.subheader("Latest News")
@@ -365,49 +593,12 @@ def main():
                         # Sentiment indicator
                         sentiment = news_item.get('sentiment', 0)
                         if sentiment > 0.3:
-                            st.markdown("""
-                                <div style="
-                                    background-color: #4CAF50;
-                                    color: white;
-                                    padding: 4px 4px;
-                                    border-radius: 10px;
-                                    display: inline-block;
-                                    font-weight: bold;
-                                ">
-                                    Positive
-                                </div>
-                            """, unsafe_allow_html=True)
-                            st.caption(f"{sentiment:.2f}")
+                            st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
                         elif sentiment < -0.3:
-                            st.markdown("""
-                                <div style="
-                                    background-color: #F44336;
-                                    color: white;
-                                    padding: 4px 4px;
-                                    border-radius: 10px;
-                                    display: inline-block;
-                                    font-weight: bold;
-                                ">
-                                    Negative
-                                </div>
-                            """, unsafe_allow_html=True)
-                            st.caption(f"{sentiment:.2f}")
+                            st.markdown(f"<span style='color: #F44336; font-weight: bold;'>Negative ({sentiment:.2f})</span>", unsafe_allow_html=True)
                         else:
-                            st.markdown("""
-                                <div style="
-                                    background-color: #9E9E9E;
-                                    color: white;
-                                    padding: 4px 4px;
-                                    border-radius: 10px;
-                                    display: inline-block;
-                                    font-weight: bold;
-                                ">
-                                    Neutral
-                                </div>
-                            """, unsafe_allow_html=True)
-                            st.caption(f"{sentiment:.2f}")
+                            st.markdown(f"<span style='color: #9E9E9E; font-weight: bold;'>Neutral ({sentiment:.2f})</span>", unsafe_allow_html=True)
                     
-                    # Show content in expandable section
                     if news_item.get('content', ''):
                         with st.expander("Read full article"):
                             st.write(news_item.get('content', 'No content available'))
@@ -503,9 +694,8 @@ def main():
     st.subheader("Raw Data")
     st.write(assets_data)
     
-    # Detailed News Section
     st.divider()
-    st.subheader("📰 Detailed News Feed")
+    st.subheader("📰 News Feed")
     
     # Collect all news from all assets
     all_news_detailed = []
@@ -560,16 +750,16 @@ def main():
                 with col2:
                     ticker = news_item.get('asset_ticker', 'N/A')
                     name = news_item.get('asset_name', 'N/A')
-                    st.caption(f"📊 {ticker} - {name}")
+                    st.caption(f"{ticker} - {name}")
                 
                 with col3:
                     sentiment = news_item.get('sentiment', 0)
                     if sentiment > 0.3:
-                        st.markdown("🟢 **+{:.2f}**".format(sentiment))
+                        st.markdown(" **+{:.2f}**".format(sentiment))
                     elif sentiment < -0.3:
-                        st.markdown("🔴 **{:.2f}**".format(sentiment))
+                        st.markdown(" **{:.2f}**".format(sentiment))
                     else:
-                        st.markdown("⚪ **{:.2f}**".format(sentiment))
+                        st.markdown(" **{:.2f}**".format(sentiment))
                 
                 # Metadata
                 author = news_item.get('author', 'Unknown')

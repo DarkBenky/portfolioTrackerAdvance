@@ -4,6 +4,7 @@ Module for generating candlestick chart data from portfolio assets
 import yfinance as yf
 import pandas as pd
 from datetime import datetime, timedelta
+import streamlit as st
 
 
 class ChartSeries:
@@ -220,6 +221,8 @@ def get_individual_asset_candlestick(asset, period="1y", interval="1d", addition
     ticker = asset.get('ticker')
     quantity = float(asset.get('quantity', 1))
     purchase_price = float(asset.get('purchase_price', 0))
+
+    st.write("---")
     
     try:
         candlestick_data = get_candlestick_data(ticker, period, interval)
