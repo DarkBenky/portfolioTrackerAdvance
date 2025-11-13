@@ -84,7 +84,7 @@ class Asset:
         self.top10_holdings = self.get_top_10_holdings() if self.etf else None
         self.ter = self.get_ter() if self.etf else None  # Total Expense Ratio
         self.distribution_policy = self.get_distribution_policy() if self.etf else None
-        self.get_news()  # Fetch news during initialization
+        # self.get_news()  # Fetch news during initialization
 
     def get_name_from_ticker(self, ticker):
         try:

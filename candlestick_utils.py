@@ -414,8 +414,8 @@ def clean_closes(data):
         if not too_close:
             filtered_levels.append((level, touches, near_touches, sig))
     
-    # Sort by significance and take top 5
-    filtered_levels_sorted = sorted(filtered_levels, key=lambda x: x[3], reverse=True)[:5]
+    # Sort by significance and take top 10
+    filtered_levels_sorted = sorted(filtered_levels, key=lambda x: x[3], reverse=True)[:10]
     
     print(f"Clean closes: Displaying top {len(filtered_levels_sorted)} levels after filtering")
     
@@ -678,10 +678,10 @@ def get_individual_asset_candlestick(asset, period="1y", interval="1d", addition
         for candle in candlestick_data:
             weighted_data.append({
                 "time": candle['time'],
-                "open": float(candle['open'] * quantity),
-                "high": float(candle['high'] * quantity),
-                "low": float(candle['low'] * quantity),
-                "close": float(candle['close'] * quantity),
+                "open": float(candle['open']),
+                "high": float(candle['high']),
+                "low": float(candle['low']),
+                "close": float(candle['close']),
             })
         
         if include_performance_area and weighted_data:

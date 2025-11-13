@@ -79,36 +79,98 @@ class DatabaseManager:
     
     def save_asset(self, asset: Asset) -> int:
         """Save an Asset object to the database.
+        If an asset with the same ticker already exists, update the quantity
+        and calculate weighted average purchase price.
         
         Args:
             asset: Asset object to save
             
         Returns:
-            ID of the inserted asset
+            ID of the asset (existing or newly created)
         """
-        top10_holdings_json = json.dumps(asset.top10_holdings) if asset.top10_holdings else None
+        # Check if asset with same ticker already exists
+        existing_asset = self.get_asset_by_ticker(asset.ticker)
         
-        self.cursor.execute('''
-            INSERT INTO assets (
-                name, ticker, isin, purchase_price, quantity, date, exchange,
-                etf, sector, region, past_year_performance, past_5year_performance,
-                top10_holdings
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            asset.name, asset.ticker, asset.isin, asset.purchase_price,
-            asset.quantity, asset.date, asset.exchange, asset.etf,
-            asset.sector, asset.region, asset.pastYearPerformance,
-            asset.past5YearPerformance, top10_holdings_json
-        ))
-        
-        asset_id = self.cursor.lastrowid
-        
-        # Save associated news
-        for news in asset.news:
-            self.save_news(news, asset_id)
-        
-        self.conn.commit()
-        return asset_id
+        if existing_asset:
+            # Asset exists - update quantity and recalculate average purchase price
+            existing_quantity = existing_asset['quantity']
+            existing_price = existing_asset['purchase_price']
+            new_quantity = asset.quantity
+            new_price = asset.purchase_price
+            
+            # Calculate weighted average purchase price
+            total_quantity = existing_quantity + new_quantity
+            weighted_avg_price = ((existing_price * existing_quantity) + (new_price * new_quantity)) / total_quantity
+            
+            # Update the existing asset
+            top10_holdings_json = json.dumps(asset.top10_holdings) if asset.top10_holdings else None
+            
+            self.cursor.execute('''
+                UPDATE assets SET
+                    quantity = ?,
+                    purchase_price = ?,
+                    name = ?,
+                    isin = ?,
+                    exchange = ?,
+                    etf = ?,
+                    sector = ?,
+                    region = ?,
+                    past_year_performance = ?,
+                    past_5year_performance = ?,
+                    top10_holdings = ?,
+                    updated_at = ?
+                WHERE id = ?
+            ''', (
+                total_quantity,
+                weighted_avg_price,
+                asset.name,
+                asset.isin,
+                asset.exchange,
+                asset.etf,
+                asset.sector,
+                asset.region,
+                asset.pastYearPerformance,
+                asset.past5YearPerformance,
+                top10_holdings_json,
+                datetime.now().isoformat(),
+                existing_asset['id']
+            ))
+            
+            asset_id = existing_asset['id']
+            
+            # Save associated news (new news only)
+            for news in asset.news:
+                self.save_news(news, asset_id)
+            
+            self.conn.commit()
+            print(f"Updated existing asset {asset.ticker}: quantity {existing_quantity} + {new_quantity} = {total_quantity}, avg price: ${weighted_avg_price:.2f}")
+            return asset_id
+        else:
+            # Asset doesn't exist - create new entry
+            top10_holdings_json = json.dumps(asset.top10_holdings) if asset.top10_holdings else None
+            
+            self.cursor.execute('''
+                INSERT INTO assets (
+                    name, ticker, isin, purchase_price, quantity, date, exchange,
+                    etf, sector, region, past_year_performance, past_5year_performance,
+                    top10_holdings
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                asset.name, asset.ticker, asset.isin, asset.purchase_price,
+                asset.quantity, asset.date, asset.exchange, asset.etf,
+                asset.sector, asset.region, asset.pastYearPerformance,
+                asset.past5YearPerformance, top10_holdings_json
+            ))
+            
+            asset_id = self.cursor.lastrowid
+            
+            # Save associated news
+            for news in asset.news:
+                self.save_news(news, asset_id)
+            
+            self.conn.commit()
+            print(f"Created new asset {asset.ticker}: quantity {asset.quantity}, price: ${asset.purchase_price:.2f}")
+            return asset_id
     
     def save_news(self, news: News, asset_id: Optional[int] = None) -> int:
         """Save a News object to the database.

@@ -3,8 +3,6 @@ def update_assets_loop(assets, db_manager):
         try:
             asset.update()
             
-            # Update in database
-            # Find the asset ID from database by ticker
             db_asset = db_manager.get_asset_by_ticker(asset.ticker)
             if db_asset:
                 db_manager.update_asset(

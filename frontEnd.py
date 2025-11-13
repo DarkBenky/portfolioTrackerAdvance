@@ -70,6 +70,26 @@ def main():
     # Always fetch fresh data from database
     assets_data = dbManager.get_all_assets()
 
+    if st.sidebar.button("Update Assets Data"):
+        # Convert database dictionaries to Asset objects
+        assets_data = dbManager.get_all_assets()  # Refresh from database
+        assets_objects = []
+        for asset_dict in assets_data:
+            asset_obj = Asset(
+                ticker=asset_dict['ticker'],
+                isin=asset_dict['isin'],
+                purchase_price=asset_dict['purchase_price'],
+                quantity=asset_dict['quantity'],
+                date=asset_dict['date'],
+                exchange=asset_dict['exchange']
+            )
+            assets_objects.append(asset_obj)
+        
+        update_assets_loop(assets=assets_objects, db_manager=dbManager)
+        st.success("Assets updated successfully!")
+        st.rerun()  # Rerun to refresh the display
+
+
     PERIOD = st.sidebar.selectbox("Period", ["1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max"], index=3)
     CANDLE_PERIOD = st.sidebar.selectbox("Candle Interval", ["4h","1d", "5d", "1wk", "1mo", "3mo"], index=1)
     INDICATORS = st.sidebar.multiselect("Indicators", ["SMA", "EMA", "WMA", "MACD", "RSI", "Bollinger Bands", "Time Profile", "Volume Profile", "VWAP", "Clean Closes"], default=["VWAP"])
@@ -198,8 +218,6 @@ def main():
                         import traceback
                         traceback.print_exc()
 
-    st.title("Portfolio Tracker")
-
     overview, news_col = st.columns([3, 1])
     with overview:
         st.subheader("Portfolio Overview")
@@ -326,7 +344,15 @@ def main():
             # Calculate sector distribution
             sector_data = defaultdict(float)
             for asset in assets_data:
-                asset_value = asset.get('purchase_price', 0) * asset.get('quantity', 0)
+                asset_obj = Asset(
+                    ticker=asset['ticker'],
+                    isin=asset['isin'],
+                    purchase_price=asset['purchase_price'],
+                    quantity=asset['quantity'],
+                    date=asset['date'],
+                    exchange=asset['exchange']
+                )
+                asset_value =  asset_obj.current_value()
                 asset_sector = asset.get('sector', 'Unknown')
                 sector_data[asset_sector] += asset_value
             
@@ -351,7 +377,15 @@ def main():
             # Calculate region distribution
             region_data = defaultdict(float)
             for asset in assets_data:
-                asset_value = asset.get('purchase_price', 0) * asset.get('quantity', 0)
+                asset_obj = Asset(
+                    ticker=asset['ticker'],
+                    isin=asset['isin'],
+                    purchase_price=asset['purchase_price'],
+                    quantity=asset['quantity'],
+                    date=asset['date'],
+                    exchange=asset['exchange']
+                )
+                asset_value =  asset_obj.current_value()
                 asset_region = asset.get('region', 'Unknown')
                 region_data[asset_region] += asset_value
             
@@ -375,10 +409,17 @@ def main():
             st.subheader("Asset Distribution")
             # Calculate individual asset percentage
             asset_percentages = {}
-            total_value = sum(asset.get('purchase_price', 0) * asset.get('quantity', 0) for asset in assets_data)
             
             for asset in assets_data:
-                asset_value = asset.get('purchase_price', 0) * asset.get('quantity', 0)
+                asset_obj = Asset(
+                    ticker=asset['ticker'],
+                    isin=asset['isin'],
+                    purchase_price=asset['purchase_price'],
+                    quantity=asset['quantity'],
+                    date=asset['date'],
+                    exchange=asset['exchange']
+                )
+                asset_value =  asset_obj.current_value()
                 asset_name = f"{asset.get('ticker', 'Unknown')} - {asset.get('name', 'Unknown')}"
                 asset_percentages[asset_name] = asset_value
             
@@ -652,9 +693,6 @@ def main():
                     st.page_link("More info on ETFs", f"https://www.justetf.com/en/etf-profile.html?isin={asset.get('isin', 'N/A')}")
             
             st.divider()
-
-
-        st.write("here")
     
     with news_col:
         st.subheader("Latest News")
@@ -708,113 +746,9 @@ def main():
                             st.write(news_item.get('content', 'No content available'))
         else:
             st.info("No news available yet")
-
-    if st.button("Update Assets Data"):
-        # Convert database dictionaries to Asset objects
-        assets_data = dbManager.get_all_assets()  # Refresh from database
-        assets_objects = []
-        for asset_dict in assets_data:
-            asset_obj = Asset(
-                ticker=asset_dict['ticker'],
-                isin=asset_dict['isin'],
-                purchase_price=asset_dict['purchase_price'],
-                quantity=asset_dict['quantity'],
-                date=asset_dict['date'],
-                exchange=asset_dict['exchange']
-            )
-            assets_objects.append(asset_obj)
-        
-        update_assets_loop(assets=assets_objects, db_manager=dbManager)
-        st.success("Assets updated successfully!")
-        st.rerun()  # Rerun to refresh the display
-    
-   
-    
-    st.subheader(f"Portfolio Assets ({len(assets_data)} total)")
-    
-    # Create tabs for each asset to show individual candlestick charts
-    if assets_data:
-        tabs = st.tabs([f"{asset.get('ticker')} - {asset.get('name')}" for asset in assets_data])
-        
-        for idx, (tab, asset) in enumerate(zip(tabs, assets_data)):
-            with tab:
-                col1, col2 = st.columns([2, 1])
-                
-                with col1:
-                    st.markdown(f"**{asset.get('name')}** ({asset.get('ticker')})")
-                    st.write(f"Quantity: {asset.get('quantity')}")
-                    st.write(f"Purchase Price: ${asset.get('purchase_price'):.2f}")
-                    st.write(f"Sector: {asset.get('sector', 'N/A')}")
-                    st.write(f"Region: {asset.get('region', 'N/A')}")
-                
-                with col2:
-                    if asset.get('pastYearPerformance'):
-                        perf = asset.get('pastYearPerformance') * 100
-                        if perf > 0:
-                            st.metric("1Y Performance", f"{perf:.2f}%", delta=f"+{perf:.2f}%", delta_color="normal")
-                        else:
-                            st.metric("1Y Performance", f"{perf:.2f}%", delta=f"{perf:.2f}%", delta_color="inverse")
-                
-                # Get candlestick data once (cached)
-                candlestick_data = get_candlestick_data(asset.get('ticker'), PERIOD, CANDLE_PERIOD)
-                
-                # Get indicators
-                additional_series = []
-                if INDICATORS and candlestick_data:
-                    indicator_series = get_indicators(candlestick_data, INDICATORS)
-                    if indicator_series:
-                        additional_series.extend(indicator_series)
-                
-                # Get the main chart with indicators (pass the data to avoid re-fetching)
-                series_asset = get_individual_asset_candlestick(
-                    asset, PERIOD, CANDLE_PERIOD,
-                    additional_series=additional_series,
-                    candlestick_data=candlestick_data  # Pass pre-fetched data
-                )
-                
-                if series_asset:
-                    chart_options = {
-                        "layout": {
-                            "textColor": '#d1d5db',
-                            "background": {
-                                "type": 'solid',
-                                "color": '#111827'
-                            }
-                        },
-                        "grid": {
-                            "vertLines": {
-                                "visible": False
-                            },
-                            "horzLines": {
-                                "visible": False
-                            }
-                        },
-                        "timeScale": {
-                            "timeVisible": True,
-                            "secondsVisible": False,
-                        }
-                    }
-                    
-                    try:
-                        renderLightweightCharts([
-                            {
-                                "chart": chart_options,
-                                "series": series_asset
-                            }
-                        ], f'candlestick_{idx}')
-                    except Exception as e:
-                        st.error(f"Error rendering chart for {asset.get('ticker')}: {e}")
-                else:
-                    st.warning(f"No data available for {asset.get('ticker')} in the selected period")
-    else:
-        st.info("No assets in portfolio. Add one using the sidebar button.")
     
     st.divider()
-    st.subheader("Raw Data")
-    st.write(assets_data)
-    
-    st.divider()
-    st.subheader("📰 News Feed")
+    st.subheader("News Feed")
     
     # Collect all news from all assets
     all_news_detailed = []
@@ -874,11 +808,11 @@ def main():
                 with col3:
                     sentiment = news_item.get('sentiment', 0)
                     if sentiment > 0.3:
-                        st.markdown(" **+{:.2f}**".format(sentiment))
+                        st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
                     elif sentiment < -0.3:
-                        st.markdown(" **{:.2f}**".format(sentiment))
+                        st.markdown(f"<span style='color: #F44336; font-weight: bold;'>Negative ({sentiment:.2f})</span>", unsafe_allow_html=True)
                     else:
-                        st.markdown(" **{:.2f}**".format(sentiment))
+                        st.markdown(f"<span style='color: #9E9E9E; font-weight: bold;'>Neutral ({sentiment:.2f})</span>", unsafe_allow_html=True)
                 
                 # Metadata
                 author = news_item.get('author', 'Unknown')
@@ -891,8 +825,9 @@ def main():
                     st.info(f"**Summary:** {summary}")
                 
                 # Full content in expander
-                with st.expander("Read full article"):
-                    st.write(news_item.get('content', 'No content available'))
+                if news_item.get('content', ''):
+                    with st.expander("Read full article"):
+                        st.write(news_item.get('content', 'No content available'))
     else:
         st.info("No news available for your portfolio yet.")
 
