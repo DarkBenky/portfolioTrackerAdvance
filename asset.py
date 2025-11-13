@@ -3,6 +3,8 @@ from transformers import pipeline
 import yfinance as yf
 from newspaper import Article
 from etf_holdings import get_etf_holdings
+import requests
+from bs4 import BeautifulSoup
 
 finbert = BertForSequenceClassification.from_pretrained('yiyanghkust/finbert-tone',num_labels=3)
 tokenizer = BertTokenizer.from_pretrained('yiyanghkust/finbert-tone')
@@ -80,6 +82,8 @@ class Asset:
         self.pastYearPerformance = self.get_past_year_performance()
         self.past5YearPerformance = self.get_past_5year_performance()
         self.top10_holdings = self.get_top_10_holdings() if self.etf else None
+        self.ter = self.get_ter() if self.etf else None  # Total Expense Ratio
+        self.distribution_policy = self.get_distribution_policy() if self.etf else None
         self.get_news()  # Fetch news during initialization
 
     def get_name_from_ticker(self, ticker):
@@ -98,20 +102,23 @@ class Asset:
                 return None
             yesterday_close = hist['Close'][-2]
             today_close = hist['Close'][-1]
-            return today_close - yesterday_close
+            change = today_close - yesterday_close
+            if change is not None:
+                return change
+            return 0.0
         except Exception as e:
             print(f"Warning: Could not get current day change for {self.ticker}: {e}")
-            return None
+            return 0.0
 
     def total_pnl(self):
         if self.current_price is not None:
             return (self.current_price - self.purchase_price) * self.quantity
-        return None
+        return 0.0
     
     def total_pnl_percentage(self):
         if self.current_price is not None:
             return ((self.current_price - self.purchase_price) / self.purchase_price) * 100
-        return None
+        return 0.0  
     
     def current_day_change_percentage(self):
         try:
@@ -121,7 +128,7 @@ class Asset:
             return (change / (self.current_price - change)) * 100
         except Exception as e:
             print(f"Warning: Could not get current day change percentage for {self.ticker}: {e}")
-            return None
+            return 0.0
     
     def check_if_etf(self):
         try:
@@ -201,7 +208,7 @@ class Asset:
         asset = yf.Ticker(self.ticker)
         try:
             news_items = asset.news
-            for item in news_items:
+            for item in news_items[:3]:  # Limit to latest 3 news items
                 print('item:',item)
                 content = item.get('content', item)  # Fallback to item if no 'content' key
 
@@ -232,7 +239,7 @@ class Asset:
                 try:
                     holding_asset = yf.Ticker(holding)
                     holding_news_items = holding_asset.news
-                    for item in holding_news_items:
+                    for item in holding_news_items[:3]:  # Limit to latest 3 news items
                         content = item.get('content', item)
                         
                         text = ''
@@ -298,6 +305,241 @@ class Asset:
             return self.current_price * self.quantity
         return None
 
+    def get_ter(self):
+        """
+        Get Total Expense Ratio (TER) for ETF.
+        TER is the annual cost of owning the ETF as a percentage.
+        Tries multiple sources: yfinance, JustETF, ETFDB
+        """
+        # Try yfinance first
+        try:
+            ticker_obj = yf.Ticker(self.ticker)
+            info = ticker_obj.info
+            
+            # Try different possible fields for expense ratio
+            ter = info.get('expenseRatio') or info.get('annualReportExpenseRatio') or info.get('fundOperatingExpense')
+            
+            if ter:
+                # Convert to percentage if needed
+                if ter < 1:
+                    return f"{ter * 100:.2f}%"
+                else:
+                    return f"{ter:.2f}%"
+        except Exception as e:
+            print(f"Warning: yfinance TER lookup failed for {self.ticker}: {e}")
+        
+        # Try JustETF (works well for European ETFs)
+        ter = self._get_ter_from_justetf()
+        if ter:
+            return ter
+        
+        # Try ETFDB (works well for US ETFs)
+        ter = self._get_ter_from_etfdb()
+        if ter:
+            return ter
+        
+        return "N/A"
+    
+    def _get_ter_from_justetf(self):
+        """
+        Fetch TER from JustETF website using ISIN
+        """
+        try:
+            if not self.isin or self.isin == 'N/A':
+                return None
+            
+            # JustETF URL format: https://www.justetf.com/en/etf-profile.html?isin={ISIN}
+            url = f"https://www.justetf.com/en/etf-profile.html?isin={self.isin}"
+            
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+            }
+            
+            response = requests.get(url, headers=headers, timeout=5)
+            response.raise_for_status()
+            
+            soup = BeautifulSoup(response.content, 'html.parser')
+            
+            # Look for TER/fee information in the page
+            # JustETF usually has it in a table or specific div
+            text = soup.get_text()
+            
+            # Search for TER value (pattern: number + % p.a. or similar)
+            import re
+            ter_pattern = r'([0-9]+\.[0-9]+|[0-9]+)\s*%\s*p\.a\.'
+            matches = re.findall(ter_pattern, text, re.IGNORECASE)
+            
+            if matches:
+                # Return the first match (usually the TER)
+                return f"{matches[0]}% p.a."
+        
+        except Exception as e:
+            print(f"Warning: JustETF TER lookup failed for {self.isin}: {e}")
+        
+        return None
+    
+    def _get_ter_from_etfdb(self):
+        """
+        Fetch TER from ETFDB website using ticker
+        """
+        try:
+            # ETFDB search URL
+            url = f"https://etfdb.com/search/?q={self.ticker}"
+            
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+            }
+            
+            response = requests.get(url, headers=headers, timeout=5)
+            response.raise_for_status()
+            
+            soup = BeautifulSoup(response.content, 'html.parser')
+            
+            # Look for ETF link and extract TER from the page
+            etf_link = soup.find('a', {'data-symbol': self.ticker.upper()})
+            
+            if etf_link and etf_link.get('href'):
+                # Follow the link to get detailed info
+                etf_url = f"https://etfdb.com{etf_link['href']}"
+                detail_response = requests.get(etf_url, headers=headers, timeout=5)
+                detail_response.raise_for_status()
+                
+                detail_soup = BeautifulSoup(detail_response.content, 'html.parser')
+                text = detail_soup.get_text()
+                
+                # Search for expense ratio
+                import re
+                expense_pattern = r'Expense Ratio[:\s]*([0-9]+\.?[0-9]*)\s*%'
+                matches = re.findall(expense_pattern, text, re.IGNORECASE)
+                
+                if matches:
+                    return f"{float(matches[0]):.2f}%"
+        
+        except Exception as e:
+            print(f"Warning: ETFDB TER lookup failed for {self.ticker}: {e}")
+        
+        return None
+    
+    def get_distribution_policy(self):
+        """
+        Get distribution policy for ETF (Accumulating or Distributing).
+        - Distributing: pays out dividends to shareholders
+        - Accumulating: reinvests dividends automatically
+        Tries multiple sources: yfinance, JustETF, ETFDB
+        """
+        # Try yfinance first
+        try:
+            ticker_obj = yf.Ticker(self.ticker)
+            info = ticker_obj.info
+            
+            # Check for dividend/distribution information
+            dividend_yield = info.get('dividendYield')
+            three_year_avg_dividend_yield = info.get('threeYearAverageDividendYield')
+            
+            # Check fund strategy
+            fund_family = info.get('fundFamily', '').lower()
+            category = info.get('category', '').lower()
+            
+            # If there are dividends, it's distributing
+            if dividend_yield and dividend_yield > 0:
+                return "Distributing"
+            elif three_year_avg_dividend_yield and three_year_avg_dividend_yield > 0:
+                return "Distributing"
+            
+            # Check category and family names for clues
+            if 'accumul' in category or 'accumul' in fund_family:
+                return "Accumulating"
+            elif 'distribut' in category or 'distribut' in fund_family:
+                return "Distributing"
+            
+            # Try to infer from dividend payments
+            hist = yf.Ticker(self.ticker).history(period="1y")
+            if 'Dividends' in hist.columns and hist['Dividends'].sum() > 0:
+                return "Distributing"
+        except Exception as e:
+            print(f"Warning: yfinance distribution policy lookup failed for {self.ticker}: {e}")
+        
+        # Try JustETF
+        policy = self._get_distribution_policy_from_justetf()
+        if policy:
+            return policy
+        
+        # Try ETFDB
+        policy = self._get_distribution_policy_from_etfdb()
+        if policy:
+            return policy
+        
+        return "N/A"
+    
+    def _get_distribution_policy_from_justetf(self):
+        """
+        Fetch distribution policy from JustETF website using ISIN
+        """
+        try:
+            if not self.isin or self.isin == 'N/A':
+                return None
+            
+            url = f"https://www.justetf.com/en/etf-profile.html?isin={self.isin}"
+            
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+            }
+            
+            response = requests.get(url, headers=headers, timeout=5)
+            response.raise_for_status()
+            
+            soup = BeautifulSoup(response.content, 'html.parser')
+            text = soup.get_text().lower()
+            
+            # Look for distribution/accumulation indicators
+            if 'distributing' in text or 'distribution policy' in text and 'distribut' in text:
+                return "Distributing"
+            elif 'accumulating' in text or 'reinvest' in text and 'dividend' in text:
+                return "Accumulating"
+        
+        except Exception as e:
+            print(f"Warning: JustETF distribution policy lookup failed for {self.isin}: {e}")
+        
+        return None
+    
+    def _get_distribution_policy_from_etfdb(self):
+        """
+        Fetch distribution policy from ETFDB website using ticker
+        """
+        try:
+            url = f"https://etfdb.com/search/?q={self.ticker}"
+            
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+            }
+            
+            response = requests.get(url, headers=headers, timeout=5)
+            response.raise_for_status()
+            
+            soup = BeautifulSoup(response.content, 'html.parser')
+            
+            # Look for ETF link
+            etf_link = soup.find('a', {'data-symbol': self.ticker.upper()})
+            
+            if etf_link and etf_link.get('href'):
+                etf_url = f"https://etfdb.com{etf_link['href']}"
+                detail_response = requests.get(etf_url, headers=headers, timeout=5)
+                detail_response.raise_for_status()
+                
+                detail_soup = BeautifulSoup(detail_response.content, 'html.parser')
+                text = detail_soup.get_text().lower()
+                
+                # Look for distribution policy keywords
+                if 'distributing' in text:
+                    return "Distributing"
+                elif 'accumulating' in text or 'accumulation' in text:
+                    return "Accumulating"
+        
+        except Exception as e:
+            print(f"Warning: ETFDB distribution policy lookup failed for {self.ticker}: {e}")
+        
+        return None
+
     def to_dict(self):
         return {
             "name": self.name,
@@ -313,5 +555,7 @@ class Asset:
             "pastYearPerformance": self.pastYearPerformance,
             "past5YearPerformance": self.past5YearPerformance,
             "top10_holdings": self.top10_holdings,
+            "ter": self.ter,
+            "distribution_policy": self.distribution_policy,
             "news": [n.to_dict() for n in self.news]
         }

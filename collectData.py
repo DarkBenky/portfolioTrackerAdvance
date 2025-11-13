@@ -185,7 +185,7 @@ if __name__ == "__main__":
     
     while start_date < today:
         print(f"\nCollecting data for date: {start_date}")
-        df = get_random_ticker_from_indices(start_date, 64)
+        df = get_random_ticker_from_indices(start_date, 32)
         
         if not df.empty:
             # Append to csv

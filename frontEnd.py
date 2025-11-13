@@ -2,11 +2,12 @@ import streamlit as st
 from asset import Asset
 from db_manager import DatabaseManager
 from main import update_assets_loop
-from candlestick_utils import get_candlestick_data, get_portfolio_value_candlestick, get_individual_asset_candlestick
+from candlestick_utils import get_candlestick_data, get_portfolio_value_candlestick, get_individual_asset_candlestick, get_indicators
 from streamlit_lightweight_charts import renderLightweightCharts
 import plotly.graph_objects as go
 from collections import defaultdict
 import yfinance as yf
+from datetime import datetime, timedelta
 
 st.set_page_config(page_title="Portfolio Tracker", layout="wide")
 
@@ -71,7 +72,7 @@ def main():
 
     PERIOD = st.sidebar.selectbox("Period", ["1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max"], index=3)
     CANDLE_PERIOD = st.sidebar.selectbox("Candle Interval", ["4h","1d", "5d", "1wk", "1mo", "3mo"], index=1)
-    INDICATORS = st.sidebar.multiselect("Indicators", ["SMA", "EMA", "WMA", "MACD", "RSI", "Bollinger Bands", "Time Profile", "Volume Profile", "VWAP", "Volume", "Clean Weakly Close", "Clean Monthly Open", "Clean Daily Open"], default=["VWAP"])
+    INDICATORS = st.sidebar.multiselect("Indicators", ["SMA", "EMA", "WMA", "MACD", "RSI", "Bollinger Bands", "Time Profile", "Volume Profile", "VWAP", "Clean Closes"], default=["VWAP"])
 
     asset = None
     
@@ -226,7 +227,82 @@ def main():
             }
         }
         
-        series_data = get_portfolio_value_candlestick(assets_data, PERIOD, CANDLE_PERIOD)
+        # Get portfolio data and calculate indicators
+        with st.spinner("Loading portfolio chart..."):
+            end_date = datetime.now()
+            if PERIOD == "1mo":
+                start_date = end_date - timedelta(days=30)
+            elif PERIOD == "3mo":
+                start_date = end_date - timedelta(days=90)
+            elif PERIOD == "6mo":
+                start_date = end_date - timedelta(days=180)
+            elif PERIOD == "1y":
+                start_date = end_date - timedelta(days=365)
+            elif PERIOD == "2y":
+                start_date = end_date - timedelta(days=730)
+            elif PERIOD == "5y":
+                start_date = end_date - timedelta(days=1825)
+            elif PERIOD == "10y":
+                start_date = end_date - timedelta(days=3650)
+            elif PERIOD == "ytd":
+                start_date = datetime(end_date.year, 1, 1)
+            else:
+                start_date = end_date - timedelta(days=10000)
+            
+            all_data = {}
+            
+            for asset in assets_data:
+                ticker = asset.get('ticker')
+                quantity = asset.get('quantity', 0)
+                if not ticker or quantity == 0:
+                    continue
+                
+                try:
+                    hist = yf.download(ticker, start=start_date, end=end_date, interval=CANDLE_PERIOD, progress=False)
+                    if hist.empty:
+                        continue
+                    
+                    for idx, row in hist.iterrows():
+                        date_key = idx.strftime("%Y-%m-%d %H:%M:%S") if CANDLE_PERIOD == "4h" else idx.strftime("%Y-%m-%d")
+                        if date_key not in all_data:
+                            all_data[date_key] = {
+                                'open': [], 'high': [], 'low': [], 'close': [], 'date': idx
+                            }
+                        
+                        quantity_float = float(quantity)
+                        all_data[date_key]['open'].append(float(row['Open']) * quantity_float)
+                        all_data[date_key]['high'].append(float(row['High']) * quantity_float)
+                        all_data[date_key]['low'].append(float(row['Low']) * quantity_float)
+                        all_data[date_key]['close'].append(float(row['Close']) * quantity_float)
+                except:
+                    continue
+            
+            # Build candlestick data for indicators
+            portfolio_candlestick_data = []
+            sorted_dates = sorted(all_data.keys())
+            for date_key in sorted_dates:
+                date_obj = all_data[date_key]['date']
+                closes = all_data[date_key]['close']
+                if not closes:
+                    continue
+                
+                portfolio_candlestick_data.append({
+                    "time": int(date_obj.timestamp()),
+                    "open": float(sum(all_data[date_key]['open'])),
+                    "high": float(sum(all_data[date_key]['high'])),
+                    "low": float(sum(all_data[date_key]['low'])),
+                    "close": float(sum(closes)),
+                })
+            
+            # Calculate indicators on portfolio data
+            additional_series = []
+            if INDICATORS and portfolio_candlestick_data:
+                indicator_series = get_indicators(portfolio_candlestick_data, INDICATORS)
+                if indicator_series:
+                    additional_series.extend(indicator_series)
+            
+            # Get the final chart with indicators
+            series_data = get_portfolio_value_candlestick(assets_data, PERIOD, CANDLE_PERIOD, additional_series=additional_series)
         
         if series_data:
             try:
@@ -438,7 +514,22 @@ def main():
                 st.subheader(f"{asset.get('name', 'N/A')} Price Chart")
                 
                 with st.spinner("Loading chart data..."):
-                    series_asset = get_individual_asset_candlestick(asset, PERIOD, CANDLE_PERIOD)
+                    # Get candlestick data once (cached)
+                    candlestick_data = get_candlestick_data(asset.get('ticker'), PERIOD, CANDLE_PERIOD)
+                    
+                    # Get indicators
+                    additional_series = []
+                    if INDICATORS and candlestick_data:
+                        indicator_series = get_indicators(candlestick_data, INDICATORS)
+                        if indicator_series:
+                            additional_series.extend(indicator_series)
+                    
+                    # Get the main chart with indicators (pass the data to avoid re-fetching)
+                    series_asset = get_individual_asset_candlestick(
+                        asset, PERIOD, CANDLE_PERIOD, 
+                        additional_series=additional_series,
+                        candlestick_data=candlestick_data  # Pass pre-fetched data
+                    )
                 
                 if series_asset and len(series_asset) > 0:
                     # Create a container with explicit space for the chart
@@ -546,6 +637,19 @@ def main():
                 with detail_col3:
                     st.write(f"**Exchange:** {asset.get('exchange', 'N/A')}")
                     st.write(f"**Purchase Date:** {asset.get('date', 'N/A')}")
+                
+                # Show ETF-specific details if it's an ETF
+                if asset.get('etf'):
+                    st.markdown("---")
+                    st.subheader("ETF Information")
+                    etf_col1, etf_col2 = st.columns(2)
+                    with etf_col1:
+                        ter = asset_obj.get_ter()
+                        st.write(f"**TER (Total Expense Ratio):** {ter}")
+                    with etf_col2:
+                        dist_policy = asset_obj.get_distribution_policy()
+                        st.write(f"**Distribution Policy:** {dist_policy}")
+                    st.page_link("More info on ETFs", f"https://www.justetf.com/en/etf-profile.html?isin={asset.get('isin', 'N/A')}")
             
             st.divider()
 
@@ -651,7 +755,22 @@ def main():
                         else:
                             st.metric("1Y Performance", f"{perf:.2f}%", delta=f"{perf:.2f}%", delta_color="inverse")
                 
-                series_asset = get_individual_asset_candlestick(asset, PERIOD, CANDLE_PERIOD)
+                # Get candlestick data once (cached)
+                candlestick_data = get_candlestick_data(asset.get('ticker'), PERIOD, CANDLE_PERIOD)
+                
+                # Get indicators
+                additional_series = []
+                if INDICATORS and candlestick_data:
+                    indicator_series = get_indicators(candlestick_data, INDICATORS)
+                    if indicator_series:
+                        additional_series.extend(indicator_series)
+                
+                # Get the main chart with indicators (pass the data to avoid re-fetching)
+                series_asset = get_individual_asset_candlestick(
+                    asset, PERIOD, CANDLE_PERIOD,
+                    additional_series=additional_series,
+                    candlestick_data=candlestick_data  # Pass pre-fetched data
+                )
                 
                 if series_asset:
                     chart_options = {
