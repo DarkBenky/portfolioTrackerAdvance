@@ -572,3 +572,16 @@ class Asset:
             "distribution_policy": self.distribution_policy,
             "news": [n.to_dict() for n in self.news]
         }
+
+if __name__ == "__main__":
+    # test text sentiment analysis
+    news = News(
+        title="Market rallies as economic outlook improves",
+        content="The stock market saw a significant rally today as investors reacted positively to improved economic forecasts. Analysts believe that this trend may continue if the current conditions persist.",
+        author="John Doe",
+        date_published="2024-06-01",
+        summary="Stock market rallies on positive economic outlook."
+    )
+    print(news)
+    npl = news.analyze_sentiment()
+    print(f"Sentiment score: {npl}")
