@@ -679,7 +679,6 @@ def main():
                     st.write(f"**Exchange:** {asset.get('exchange', 'N/A')}")
                     st.write(f"**Purchase Date:** {asset.get('date', 'N/A')}")
                 
-                # Show ETF-specific details if it's an ETF
                 if asset.get('etf'):
                     st.markdown("---")
                     st.subheader("ETF Information")
@@ -691,6 +690,65 @@ def main():
                         dist_policy = asset_obj.get_distribution_policy()
                         st.write(f"**Distribution Policy:** {dist_policy}")
                     st.page_link("More info on ETFs", f"https://www.justetf.com/en/etf-profile.html?isin={asset.get('isin', 'N/A')}")
+                
+                st.markdown("---")
+                st.subheader("Asset Actions")
+                action_col1, action_col2 = st.columns(2)
+                
+                with action_col1:
+                    if st.button("Modify Asset", key=f"modify_{asset.get('id')}"):
+                        st.session_state[f"modify_asset_{asset.get('id')}"] = True
+                
+                with action_col2:
+                    if st.button("Remove Asset", key=f"remove_{asset.get('id')}", type="secondary"):
+                        if st.button("Confirm Remove", key=f"confirm_remove_{asset.get('id')}", type="secondary"):
+                            try:
+                                dbManager.delete_asset(asset.get('id'))
+                                st.success(f"Asset {asset.get('ticker')} removed successfully!")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Error removing asset: {str(e)}")
+                
+                if st.session_state.get(f"modify_asset_{asset.get('id')}", False):
+                    st.markdown("---")
+                    st.subheader("Modify Asset")
+                    
+                    with st.form(f"modify_form_{asset.get('id')}"):
+                        new_quantity = st.number_input(
+                            "Quantity",
+                            min_value=0.0,
+                            value=float(asset.get('quantity', 0)),
+                            key=f"mod_quantity_{asset.get('id')}"
+                        )
+                        new_purchase_price = st.number_input(
+                            "Purchase Price",
+                            min_value=0.0,
+                            format="%.2f",
+                            value=float(asset.get('purchase_price', 0)),
+                            key=f"mod_price_{asset.get('id')}"
+                        )
+                        new_date = st.date_input(
+                            "Purchase Date",
+                            value=datetime.strptime(asset.get('date', datetime.now().strftime("%Y-%m-%d")), "%Y-%m-%d").date(),
+                            key=f"mod_date_{asset.get('id')}"
+                        )
+                        
+                        submit_modify = st.form_submit_button("Save Changes")
+                        
+                        if submit_modify:
+                            try:
+                                new_date_str = new_date.strftime("%Y-%m-%d")
+                                dbManager.update_asset(
+                                    asset.get('id'),
+                                    quantity=new_quantity,
+                                    purchase_price=new_purchase_price,
+                                    date=new_date_str
+                                )
+                                st.success("Asset updated successfully!")
+                                st.session_state[f"modify_asset_{asset.get('id')}"] = False
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Error updating asset: {str(e)}")
             
             st.divider()
     
