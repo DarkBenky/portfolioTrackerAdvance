@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 from collections import defaultdict
 import yfinance as yf
 from datetime import datetime, timedelta
+from currency_converter import CurrencyConverter
 
 st.set_page_config(page_title="Portfolio Tracker", layout="wide")
 
@@ -68,17 +69,21 @@ def get_db_manager():
     return DatabaseManager("portfolio.db")
 
 @st.cache_data(ttl=60)
-def get_asset_current_value(ticker, quantity):
+def get_asset_current_value(ticker, quantity, asset_currency='USD', home_currency='EUR'):
     try:
         current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
         if current_price is not None:
-            return current_price * quantity
+            value_in_asset_currency = current_price * quantity
+            if asset_currency != home_currency:
+                converted_value = CurrencyConverter.convert(value_in_asset_currency, asset_currency, home_currency)
+                return converted_value if converted_value is not None else value_in_asset_currency
+            return value_in_asset_currency
         return None
     except:
         return None
 
 @st.cache_data(ttl=60)
-def get_asset_metrics(ticker, quantity, purchase_price):
+def get_asset_metrics(ticker, quantity, purchase_price, asset_currency='USD', home_currency='EUR'):
     try:
         current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
         if current_price is None:
@@ -87,14 +92,22 @@ def get_asset_metrics(ticker, quantity, purchase_price):
         total_pnl = (current_price - purchase_price) * quantity
         total_pnl_pct = ((current_price - purchase_price) / purchase_price) * 100
         
+        if asset_currency != home_currency:
+            total_pnl_converted = CurrencyConverter.convert(total_pnl, asset_currency, home_currency)
+            total_pnl = total_pnl_converted if total_pnl_converted is not None else total_pnl
+        
         hist = yf.Ticker(ticker).history(period="2d")
         if hist.empty or len(hist) < 2:
             return total_pnl, total_pnl_pct, 0, 0
         
         yesterday_close = hist['Close'][-2]
         today_close = hist['Close'][-1]
-        day_change = today_close - yesterday_close
-        day_change_pct = (day_change / yesterday_close) * 100 if yesterday_close != 0 else 0
+        day_change = (today_close - yesterday_close) * quantity
+        day_change_pct = ((today_close - yesterday_close) / yesterday_close) * 100 if yesterday_close != 0 else 0
+        
+        if asset_currency != home_currency:
+            day_change_converted = CurrencyConverter.convert(day_change, asset_currency, home_currency)
+            day_change = day_change_converted if day_change_converted is not None else day_change
         
         return total_pnl, total_pnl_pct, day_change, day_change_pct
     except Exception as e:
@@ -117,7 +130,26 @@ def main():
     if 'assets_data' not in st.session_state:
         st.session_state.assets_data = dbManager.get_all_assets()
     
+    if 'home_currency' not in st.session_state:
+        st.session_state.home_currency = 'EUR'
+    
     assets_data = st.session_state.assets_data
+
+    # Home Currency Selector
+    st.sidebar.markdown("### Settings")
+    home_currency = st.sidebar.selectbox(
+        "Home Currency",
+        CurrencyConverter.get_supported_currencies(),
+        index=CurrencyConverter.get_supported_currencies().index(st.session_state.home_currency)
+    )
+    
+    if home_currency != st.session_state.home_currency:
+        st.session_state.home_currency = home_currency
+        get_asset_current_value.clear()
+        get_asset_metrics.clear()
+        st.rerun()
+    
+    currency_symbol = CurrencyConverter.get_currency_symbol(home_currency)
 
     if st.sidebar.button("Update Assets Data"):
         assets_data = dbManager.get_all_assets()
@@ -130,7 +162,8 @@ def main():
                 purchase_price=asset_dict['purchase_price'],
                 quantity=asset_dict['quantity'],
                 date=asset_dict['date'],
-                exchange=asset_dict['exchange']
+                exchange=asset_dict['exchange'],
+                currency=asset_dict.get('currency', 'USD')
             )
             assets_objects.append(asset_obj)
         
@@ -202,14 +235,19 @@ def main():
             
             # Show selected asset details
             selected = st.session_state.selected_asset_info
+            asset_currency = selected.get('currency', 'USD')
+            asset_price = selected.get('price', 'N/A')
+            
+            asset_price_display = f"{CurrencyConverter.get_currency_symbol(asset_currency)}{asset_price:,.2f}" if isinstance(asset_price, (int, float)) else str(asset_price)
+            
             st.info(f"""
 **Selected Asset:**
 - **Ticker:** {selected['ticker']}
 - **Name:** {selected['name']}
 - **Exchange:** {selected['exchange']}
 - **ISIN:** {selected['isin']}
-- **Currency:** {selected['currency']}
-- **Price:** {selected['price']}
+- **Currency:** {asset_currency}
+- **Price:** {asset_price_display}
             """)
         
         # Asset purchase form
@@ -219,14 +257,24 @@ def main():
             
             with st.form("Add Asset Form", clear_on_submit=False):
                 selected = st.session_state.selected_asset_info
+                asset_currency = selected.get('currency', 'USD')
+                default_price = selected.get('price', 100.00) if isinstance(selected.get('price'), (int, float)) else 100.00
                 
                 # Display read-only info
                 st.text_input("Ticker", value=selected['ticker'], disabled=True, key="form_ticker")
                 st.text_input("ISIN", value=selected['isin'], disabled=True, key="form_isin")
                 st.text_input("Exchange", value=selected['exchange'], disabled=True, key="form_exchange")
+                st.text_input("Asset Currency", value=asset_currency, disabled=True, key="form_currency")
                 
                 # User input fields
-                purchase_price = st.number_input("Purchase Price", min_value=0.0, format="%.2f", value=100.00, key="form_price")
+                st.markdown(f"**Enter purchase price in {asset_currency} ({CurrencyConverter.get_currency_symbol(asset_currency)})**")
+                purchase_price = st.number_input(
+                    f"Purchase Price ({asset_currency})", 
+                    min_value=0.0, 
+                    format="%.2f", 
+                    value=float(default_price), 
+                    key="form_price"
+                )
                 quantity = st.number_input("Quantity", min_value=1, step=1, value=1, key="form_quantity")
                 date = st.date_input("Purchase Date", key="form_date")
                 
@@ -234,10 +282,9 @@ def main():
                 
                 if submitted:
                     try:
-                        # Convert date to string format
                         date_str = date.strftime("%Y-%m-%d")
+                        asset_currency = selected.get('currency', 'USD')
                         
-                        # Show progress while creating asset
                         with st.spinner(f"Loading {selected['ticker']} data..."):
                             new_asset = Asset(
                                 ticker=selected['ticker'],
@@ -245,7 +292,8 @@ def main():
                                 purchase_price=purchase_price,
                                 quantity=quantity,
                                 date=date_str,
-                                exchange=selected['exchange']
+                                exchange=selected['exchange'],
+                                currency=asset_currency
                             )
                         
                         print("Adding new asset:", new_asset)
@@ -403,7 +451,13 @@ def main():
             st.subheader("Sector Distribution")
             sector_data = defaultdict(float)
             for asset in assets_data:
-                current_value = get_asset_current_value(asset.get('ticker'), asset.get('quantity', 1))
+                asset_currency = asset.get('currency', 'USD')
+                current_value = get_asset_current_value(
+                    asset.get('ticker'), 
+                    asset.get('quantity', 1), 
+                    asset_currency, 
+                    home_currency
+                )
                 if current_value:
                     asset_sector = asset.get('sector', 'Unknown')
                     sector_data[asset_sector] += current_value
@@ -428,7 +482,13 @@ def main():
             st.subheader("Region Distribution")
             region_data = defaultdict(float)
             for asset in assets_data:
-                current_value = get_asset_current_value(asset.get('ticker'), asset.get('quantity', 1))
+                asset_currency = asset.get('currency', 'USD')
+                current_value = get_asset_current_value(
+                    asset.get('ticker'), 
+                    asset.get('quantity', 1), 
+                    asset_currency, 
+                    home_currency
+                )
                 if current_value:
                     asset_region = asset.get('region', 'Unknown')
                     region_data[asset_region] += current_value
@@ -454,7 +514,13 @@ def main():
             asset_percentages = {}
             
             for asset in assets_data:
-                current_value = get_asset_current_value(asset.get('ticker'), asset.get('quantity', 1))
+                asset_currency = asset.get('currency', 'USD')
+                current_value = get_asset_current_value(
+                    asset.get('ticker'), 
+                    asset.get('quantity', 1), 
+                    asset_currency, 
+                    home_currency
+                )
                 if current_value:
                     asset_name = f"{asset.get('ticker', 'Unknown')} - {asset.get('name', 'Unknown')}"
                     asset_percentages[asset_name] = current_value
@@ -509,8 +575,11 @@ def main():
                 purchase_price=asset['purchase_price'],
                 quantity=asset['quantity'],
                 date=asset['date'],
-                exchange=asset['exchange']
+                exchange=asset['exchange'],
+                currency=asset.get('currency', 'USD')
             )
+            
+            asset_currency = asset.get('currency', 'USD')
             
             with st.container():
                 small_chart, ticker_col, value_col, total_pnl_col, total_pnl_pct_col, current_day_change_value_col, current_day_change_pct_col = st.columns([1, 1, 1, 1, 1, 1, 1])
@@ -550,25 +619,32 @@ def main():
                 with ticker_col:
                     st.markdown(f"**{asset.get('ticker', 'N/A')}**")
                 
-                current_value = get_asset_current_value(asset.get('ticker'), asset.get('quantity', 1))
+                current_value = get_asset_current_value(
+                    asset.get('ticker'), 
+                    asset.get('quantity', 1), 
+                    asset_currency, 
+                    home_currency
+                )
                 with value_col:
                     if current_value:
-                        st.markdown(f"${current_value:,.2f}")
+                        st.markdown(f"{currency_symbol}{current_value:,.2f}")
                     else:
                         st.markdown("N/A")
                 
                 total_pnl, total_pnl_pct, day_change, day_change_pct = get_asset_metrics(
                     asset.get('ticker'), 
                     asset.get('quantity', 1), 
-                    asset.get('purchase_price', 0)
+                    asset.get('purchase_price', 0),
+                    asset_currency,
+                    home_currency
                 )
                 
                 with total_pnl_col:
                     if total_pnl is not None:
                         if total_pnl >= 0:
-                            st.markdown(f"<span style='color: #4CAF50;'>+${total_pnl:,.2f}</span>", unsafe_allow_html=True)
+                            st.markdown(f"<span style='color: #4CAF50;'>+{currency_symbol}{total_pnl:,.2f}</span>", unsafe_allow_html=True)
                         else:
-                            st.markdown(f"<span style='color: #F44336;'>-${-total_pnl:,.2f}</span>", unsafe_allow_html=True)
+                            st.markdown(f"<span style='color: #F44336;'>-{currency_symbol}{-total_pnl:,.2f}</span>", unsafe_allow_html=True)
                     else:
                         st.markdown("N/A")
                 
@@ -584,9 +660,9 @@ def main():
                 with current_day_change_value_col:
                     if day_change is not None:
                         if day_change >= 0:
-                            st.markdown(f"<span style='color: #4CAF50;'>+${day_change:,.2f}</span>", unsafe_allow_html=True)
+                            st.markdown(f"<span style='color: #4CAF50;'>+{currency_symbol}{day_change:,.2f}</span>", unsafe_allow_html=True)
                         else:
-                            st.markdown(f"<span style='color: #F44336;'>-${-day_change:,.2f}</span>", unsafe_allow_html=True)
+                            st.markdown(f"<span style='color: #F44336;'>-{currency_symbol}{-day_change:,.2f}</span>", unsafe_allow_html=True)
                     else:
                         st.markdown("N/A")
                 
@@ -718,9 +794,19 @@ def main():
                 st.markdown("---")
                 st.header(f"Details for {asset.get('ticker', 'N/A')}")
                 detail_col1, detail_col2, detail_col3 = st.columns(3)
+                
+                asset_curr_symbol = CurrencyConverter.get_currency_symbol(asset_currency)
+                purchase_price_home = CurrencyConverter.convert(
+                    asset.get('purchase_price', 0), 
+                    asset_currency, 
+                    home_currency
+                )
+                
                 with detail_col1:
                     st.write(f"**Name:** {asset.get('name', 'N/A')}")
-                    st.write(f"**Purchase Price:** ${asset.get('purchase_price', 0):.2f}")
+                    st.write(f"**Purchase Price:** {asset_curr_symbol}{asset.get('purchase_price', 0):.2f}")
+                    if purchase_price_home and asset_currency != home_currency:
+                        st.caption(f"≈ {currency_symbol}{purchase_price_home:.2f}")
                     st.write(f"**Quantity:** {asset.get('quantity', 0)}")
                 with detail_col2:
                     st.write(f"**Sector:** {asset.get('sector', 'N/A')}")
@@ -729,6 +815,7 @@ def main():
                 with detail_col3:
                     st.write(f"**Exchange:** {asset.get('exchange', 'N/A')}")
                     st.write(f"**Purchase Date:** {asset.get('date', 'N/A')}")
+                    st.write(f"**Currency:** {asset_currency}")
                 
                 if asset.get('etf'):
                     st.markdown("---")

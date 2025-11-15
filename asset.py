@@ -70,10 +70,11 @@ class News:
         }
     
 class Asset:
-    def __init__(self, ticker, isin, purchase_price, quantity, date, exchange):
+    def __init__(self, ticker, isin, purchase_price, quantity, date, exchange, currency='USD'):
         self.name = self.get_name_from_ticker(ticker)
         self.isin = isin
         self.ticker = ticker
+        self.currency = currency
         self.purchase_price = purchase_price
         
         # Safely get current price
@@ -562,6 +563,7 @@ class Asset:
             "quantity": self.quantity,
             "date": self.date,
             "exchange": self.exchange,
+            "currency": self.currency,
             "etf": self.etf,
             "sector": self.sector,
             "region": self.region,

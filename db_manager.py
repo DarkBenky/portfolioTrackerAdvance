@@ -50,10 +50,13 @@ class DatabaseManager:
                 past_year_performance REAL,
                 past_5year_performance REAL,
                 top10_holdings TEXT,
+                currency TEXT DEFAULT 'USD',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         ''')
+        
+        self._migrate_add_currency_column()
         
         # News table
         self.cursor.execute('''
@@ -87,6 +90,15 @@ class DatabaseManager:
         
         self.conn.commit()
     
+    def _migrate_add_currency_column(self):
+        """Add currency column to existing tables if it doesn't exist."""
+        try:
+            self.cursor.execute("SELECT currency FROM assets LIMIT 1")
+        except sqlite3.OperationalError:
+            print("Adding currency column to assets table...")
+            self.cursor.execute("ALTER TABLE assets ADD COLUMN currency TEXT DEFAULT 'USD'")
+            self.conn.commit()
+    
     def _calculate_news_hash(self, title: str, summary: str, content: str) -> str:
         combined = f"{title or ''}{summary or ''}{content or ''}"
         return hashlib.sha256(combined.encode('utf-8')).hexdigest()
@@ -118,6 +130,7 @@ class DatabaseManager:
                     past_year_performance = ?,
                     past_5year_performance = ?,
                     top10_holdings = ?,
+                    currency = ?,
                     updated_at = ?
                 WHERE id = ?
             ''', (
@@ -132,6 +145,7 @@ class DatabaseManager:
                 asset.pastYearPerformance,
                 asset.past5YearPerformance,
                 top10_holdings_json,
+                asset.currency if hasattr(asset, 'currency') else 'USD',
                 datetime.now().isoformat(),
                 existing_asset['id']
             ))
@@ -150,13 +164,14 @@ class DatabaseManager:
                 INSERT INTO assets (
                     name, ticker, isin, purchase_price, quantity, date, exchange,
                     etf, sector, region, past_year_performance, past_5year_performance,
-                    top10_holdings
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    top10_holdings, currency
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 asset.name, asset.ticker, asset.isin, asset.purchase_price,
                 asset.quantity, asset.date, asset.exchange, asset.etf,
                 asset.sector, asset.region, asset.pastYearPerformance,
-                asset.past5YearPerformance, top10_holdings_json
+                asset.past5YearPerformance, top10_holdings_json,
+                asset.currency if hasattr(asset, 'currency') else 'USD'
             ))
             
             asset_id = self.cursor.lastrowid

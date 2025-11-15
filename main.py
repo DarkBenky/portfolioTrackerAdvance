@@ -37,7 +37,7 @@ def update_loop():
         start = datetime.now()
 
         db_manager = DatabaseManager('portfolio.db')
-        assets_data = db_manager.get_all_assets()  # Refresh from database
+        assets_data = db_manager.get_all_assets()
         assets_objects = []
         for asset_dict in assets_data:
             asset_obj = Asset(
@@ -46,7 +46,8 @@ def update_loop():
                 purchase_price=asset_dict['purchase_price'],
                 quantity=asset_dict['quantity'],
                 date=asset_dict['date'],
-                exchange=asset_dict['exchange']
+                exchange=asset_dict['exchange'],
+                currency=asset_dict.get('currency', 'USD')
             )
             assets_objects.append(asset_obj)
 
