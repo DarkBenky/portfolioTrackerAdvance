@@ -6,10 +6,17 @@ from etf_holdings import get_etf_holdings
 import requests
 from bs4 import BeautifulSoup
 
-finbert = BertForSequenceClassification.from_pretrained('yiyanghkust/finbert-tone',num_labels=3)
-tokenizer = BertTokenizer.from_pretrained('yiyanghkust/finbert-tone')
+_finbert_model = None
+_finbert_tokenizer = None
+_nlp_pipeline = None
 
-nlp = pipeline("sentiment-analysis", model=finbert, tokenizer=tokenizer, device=-1)  # device=-1 forces CPU
+def get_sentiment_pipeline():
+    global _finbert_model, _finbert_tokenizer, _nlp_pipeline
+    if _nlp_pipeline is None:
+        _finbert_model = BertForSequenceClassification.from_pretrained('yiyanghkust/finbert-tone',num_labels=3)
+        _finbert_tokenizer = BertTokenizer.from_pretrained('yiyanghkust/finbert-tone')
+        _nlp_pipeline = pipeline("sentiment-analysis", model=_finbert_model, tokenizer=_finbert_tokenizer, device=-1)
+    return _nlp_pipeline
 
 class News:
     def __init__(self, title, content, author, date_published, summary):
@@ -22,23 +29,27 @@ class News:
 
     def analyze_sentiment(self):
         text = self.title + " " + self.content
-        if not text.strip():  # Handle empty text
+        if not text.strip():
             return 0
+        
+        nlp = get_sentiment_pipeline()
+        
+        text_limit = min(len(text), 2048)
+        text = text[:text_limit]
         
         score = 0
         count = 0
         for i in range(0, len(text), 512):
             chunk = text[i:i+512]
-            if not chunk.strip():  # Skip empty chunks
+            if not chunk.strip():
                 continue
             result = nlp(chunk)[0]
-            label = result['label'].lower()  # Convert to lowercase for comparison
+            label = result['label'].lower()
             
             if label == 'positive':
                 score += 1
             elif label == 'negative':
                 score -= 1
-            # neutral contributes 0
             count += 1
         
         if count == 0:

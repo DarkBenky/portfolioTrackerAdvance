@@ -3,28 +3,32 @@ import json
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 from asset import Asset, News
-
+import threading
 
 class DatabaseManager:
-    """Manager class for SQLite database operations for portfolio tracking."""
+    
+    _local = threading.local()
     
     def __init__(self, db_path: str = "portfolio.db"):
-        """Initialize database connection and create tables if they don't exist.
-        
-        Args:
-            db_path: Path to the SQLite database file
-        """
         self.db_path = db_path
-        self.conn = None
-        self.cursor = None
-        self._connect()
-        self._create_tables()
+        self._ensure_connection()
     
-    def _connect(self):
-        """Establish connection to the database."""
-        self.conn = sqlite3.connect(self.db_path)
-        self.conn.row_factory = sqlite3.Row  # Enable column access by name
-        self.cursor = self.conn.cursor()
+    def _ensure_connection(self):
+        if not hasattr(self._local, 'conn') or self._local.conn is None:
+            self._local.conn = sqlite3.connect(self.db_path)
+            self._local.conn.row_factory = sqlite3.Row
+            self._local.cursor = self._local.conn.cursor()
+            self._create_tables()
+    
+    @property
+    def conn(self):
+        self._ensure_connection()
+        return self._local.conn
+    
+    @property
+    def cursor(self):
+        self._ensure_connection()
+        return self._local.cursor
     
     def _create_tables(self):
         """Create necessary tables if they don't exist."""
@@ -78,31 +82,17 @@ class DatabaseManager:
         self.conn.commit()
     
     def save_asset(self, asset: Asset) -> int:
-        """Save an Asset object to the database.
-        If an asset with the same ticker already exists, update the quantity
-        and calculate weighted average purchase price.
-        
-        Args:
-            asset: Asset object to save
-            
-        Returns:
-            ID of the asset (existing or newly created)
-        """
-        # Check if asset with same ticker already exists
         existing_asset = self.get_asset_by_ticker(asset.ticker)
         
         if existing_asset:
-            # Asset exists - update quantity and recalculate average purchase price
             existing_quantity = existing_asset['quantity']
             existing_price = existing_asset['purchase_price']
             new_quantity = asset.quantity
             new_price = asset.purchase_price
             
-            # Calculate weighted average purchase price
             total_quantity = existing_quantity + new_quantity
             weighted_avg_price = ((existing_price * existing_quantity) + (new_price * new_quantity)) / total_quantity
             
-            # Update the existing asset
             top10_holdings_json = json.dumps(asset.top10_holdings) if asset.top10_holdings else None
             
             self.cursor.execute('''
@@ -137,8 +127,6 @@ class DatabaseManager:
             ))
             
             asset_id = existing_asset['id']
-            
-            # Save associated news (new news only)
             for news in asset.news:
                 self.save_news(news, asset_id)
             
@@ -146,7 +134,6 @@ class DatabaseManager:
             print(f"Updated existing asset {asset.ticker}: quantity {existing_quantity} + {new_quantity} = {total_quantity}, avg price: ${weighted_avg_price:.2f}")
             return asset_id
         else:
-            # Asset doesn't exist - create new entry
             top10_holdings_json = json.dumps(asset.top10_holdings) if asset.top10_holdings else None
             
             self.cursor.execute('''
@@ -164,7 +151,6 @@ class DatabaseManager:
             
             asset_id = self.cursor.lastrowid
             
-            # Save associated news
             for news in asset.news:
                 self.save_news(news, asset_id)
             
@@ -173,15 +159,6 @@ class DatabaseManager:
             return asset_id
     
     def save_news(self, news: News, asset_id: Optional[int] = None) -> int:
-        """Save a News object to the database.
-        
-        Args:
-            news: News object to save
-            asset_id: Optional asset ID to associate the news with
-            
-        Returns:
-            ID of the inserted news
-        """
         self.cursor.execute('''
             INSERT INTO news (
                 asset_id, title, content, summary, author, date_published, sentiment
@@ -277,26 +254,14 @@ class DatabaseManager:
         return [dict(row) for row in rows]
     
     def update_asset(self, asset_id: int, **kwargs) -> bool:
-        """Update an asset's fields.
-        
-        Args:
-            asset_id: ID of the asset to update
-            **kwargs: Fields to update (e.g., quantity=10, purchase_price=150.50)
-            
-        Returns:
-            True if update was successful, False otherwise
-        """
         if not kwargs:
             return False
         
-        # Handle top10_holdings JSON serialization
         if 'top10_holdings' in kwargs and kwargs['top10_holdings']:
             kwargs['top10_holdings'] = json.dumps(kwargs['top10_holdings'])
         
-        # Add updated_at timestamp
         kwargs['updated_at'] = datetime.now().isoformat()
         
-        # Build UPDATE query
         fields = ', '.join([f"{key} = ?" for key in kwargs.keys()])
         values = list(kwargs.values()) + [asset_id]
         
@@ -307,14 +272,6 @@ class DatabaseManager:
         return self.cursor.rowcount > 0
     
     def delete_asset(self, asset_id: int) -> bool:
-        """Delete an asset and its associated news.
-        
-        Args:
-            asset_id: ID of the asset to delete
-            
-        Returns:
-            True if deletion was successful, False otherwise
-        """
         self.cursor.execute('DELETE FROM assets WHERE id = ?', (asset_id,))
         self.conn.commit()
         return self.cursor.rowcount > 0

@@ -11,11 +11,8 @@ from datetime import datetime, timedelta
 
 st.set_page_config(page_title="Portfolio Tracker", layout="wide")
 
+@st.cache_data(ttl=300)
 def search_ticker_info(identifier, search_type="ticker"):
-    """
-    Search for ticker information using yfinance.
-    Returns a list of potential matches with exchange info.
-    """
     try:
         if search_type == "ticker":
             exchanges = ["", ".L", ".TO", ".SW", ".PA", ".DE", ".HK", ".AX", ".T"]
@@ -27,7 +24,6 @@ def search_ticker_info(identifier, search_type="ticker"):
                     ticker_obj = yf.Ticker(ticker_symbol)
                     info = ticker_obj.info
                     
-                    # Check if we got valid data
                     if info and info.get('symbol'):
                         results.append({
                             'ticker': ticker_symbol,
@@ -65,14 +61,65 @@ def search_ticker_info(identifier, search_type="ticker"):
         print(f"Error searching for {identifier}: {e}")
         return []
 
+@st.cache_resource
+def get_db_manager():
+    return DatabaseManager("portfolio.db")
+
+@st.cache_data(ttl=60)
+def get_asset_current_value(ticker, quantity):
+    try:
+        current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
+        if current_price is not None:
+            return current_price * quantity
+        return None
+    except:
+        return None
+
+@st.cache_data(ttl=60)
+def get_asset_metrics(ticker, quantity, purchase_price):
+    try:
+        current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
+        if current_price is None:
+            return None, None, None, None
+        
+        total_pnl = (current_price - purchase_price) * quantity
+        total_pnl_pct = ((current_price - purchase_price) / purchase_price) * 100
+        
+        hist = yf.Ticker(ticker).history(period="2d")
+        if hist.empty or len(hist) < 2:
+            return total_pnl, total_pnl_pct, 0, 0
+        
+        yesterday_close = hist['Close'][-2]
+        today_close = hist['Close'][-1]
+        day_change = today_close - yesterday_close
+        day_change_pct = (day_change / yesterday_close) * 100 if yesterday_close != 0 else 0
+        
+        return total_pnl, total_pnl_pct, day_change, day_change_pct
+    except Exception as e:
+        print(f"Error getting metrics for {ticker}: {e}")
+        return None, None, None, None
+
+@st.cache_data(ttl=300)
+def get_sparkline_data(ticker):
+    try:
+        hist = yf.Ticker(ticker).history(period="3mo", interval="4h")
+        if not hist.empty:
+            return hist['Close'].values.tolist()
+    except:
+        pass
+    return None
+
 def main():
     dbManager = DatabaseManager("portfolio.db")
-    # Always fetch fresh data from database
-    assets_data = dbManager.get_all_assets()
+    
+    if 'assets_data' not in st.session_state:
+        st.session_state.assets_data = dbManager.get_all_assets()
+    
+    assets_data = st.session_state.assets_data
 
     if st.sidebar.button("Update Assets Data"):
-        # Convert database dictionaries to Asset objects
-        assets_data = dbManager.get_all_assets()  # Refresh from database
+        assets_data = dbManager.get_all_assets()
+        st.session_state.assets_data = assets_data
         assets_objects = []
         for asset_dict in assets_data:
             asset_obj = Asset(
@@ -87,7 +134,10 @@ def main():
         
         update_assets_loop(assets=assets_objects, db_manager=dbManager)
         st.success("Assets updated successfully!")
-        st.rerun()  # Rerun to refresh the display
+        get_asset_current_value.clear()
+        get_asset_metrics.clear()
+        get_sparkline_data.clear()
+        st.rerun()
 
 
     PERIOD = st.sidebar.selectbox("Period", ["1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max"], index=3)
@@ -203,11 +253,13 @@ def main():
                         
                         st.success(f"Asset {selected['ticker']} added successfully!")
                         
-                        # Clear search results
                         st.session_state.search_results = []
                         st.session_state.selected_asset_info = None
+                        st.session_state.assets_data = dbManager.get_all_assets()
+                        get_asset_current_value.clear()
+                        get_asset_metrics.clear()
+                        get_sparkline_data.clear()
                         
-                        # Small delay before rerun
                         import time
                         time.sleep(1)
                         st.rerun()
@@ -245,7 +297,6 @@ def main():
             }
         }
         
-        # Get portfolio data and calculate indicators
         with st.spinner("Loading portfolio chart..."):
             end_date = datetime.now()
             if PERIOD == "1mo":
@@ -267,33 +318,39 @@ def main():
             else:
                 start_date = end_date - timedelta(days=10000)
             
-            all_data = {}
-            
-            for asset in assets_data:
-                ticker = asset.get('ticker')
-                quantity = asset.get('quantity', 0)
-                if not ticker or quantity == 0:
-                    continue
+            cache_key = f"portfolio_data_{PERIOD}_{CANDLE_PERIOD}"
+            if cache_key not in st.session_state:
+                all_data = {}
                 
-                try:
-                    hist = yf.download(ticker, start=start_date, end=end_date, interval=CANDLE_PERIOD, progress=False)
-                    if hist.empty:
+                for asset in assets_data:
+                    ticker = asset.get('ticker')
+                    quantity = asset.get('quantity', 0)
+                    if not ticker or quantity == 0:
                         continue
                     
-                    for idx, row in hist.iterrows():
-                        date_key = idx.strftime("%Y-%m-%d %H:%M:%S") if CANDLE_PERIOD == "4h" else idx.strftime("%Y-%m-%d")
-                        if date_key not in all_data:
-                            all_data[date_key] = {
-                                'open': [], 'high': [], 'low': [], 'close': [], 'date': idx
-                            }
+                    try:
+                        hist = yf.download(ticker, start=start_date, end=end_date, interval=CANDLE_PERIOD, progress=False)
+                        if hist.empty:
+                            continue
                         
-                        quantity_float = float(quantity)
-                        all_data[date_key]['open'].append(float(row['Open']) * quantity_float)
-                        all_data[date_key]['high'].append(float(row['High']) * quantity_float)
-                        all_data[date_key]['low'].append(float(row['Low']) * quantity_float)
-                        all_data[date_key]['close'].append(float(row['Close']) * quantity_float)
-                except:
-                    continue
+                        for idx, row in hist.iterrows():
+                            date_key = idx.strftime("%Y-%m-%d %H:%M:%S") if CANDLE_PERIOD == "4h" else idx.strftime("%Y-%m-%d")
+                            if date_key not in all_data:
+                                all_data[date_key] = {
+                                    'open': [], 'high': [], 'low': [], 'close': [], 'date': idx
+                                }
+                            
+                            quantity_float = float(quantity)
+                            all_data[date_key]['open'].append(float(row['Open']) * quantity_float)
+                            all_data[date_key]['high'].append(float(row['High']) * quantity_float)
+                            all_data[date_key]['low'].append(float(row['Low']) * quantity_float)
+                            all_data[date_key]['close'].append(float(row['Close']) * quantity_float)
+                    except:
+                        continue
+                
+                st.session_state[cache_key] = all_data
+            else:
+                all_data = st.session_state[cache_key]
             
             # Build candlestick data for indicators
             portfolio_candlestick_data = []
@@ -341,20 +398,12 @@ def main():
         
         with sector:
             st.subheader("Sector Distribution")
-            # Calculate sector distribution
             sector_data = defaultdict(float)
             for asset in assets_data:
-                asset_obj = Asset(
-                    ticker=asset['ticker'],
-                    isin=asset['isin'],
-                    purchase_price=asset['purchase_price'],
-                    quantity=asset['quantity'],
-                    date=asset['date'],
-                    exchange=asset['exchange']
-                )
-                asset_value =  asset_obj.current_value()
-                asset_sector = asset.get('sector', 'Unknown')
-                sector_data[asset_sector] += asset_value
+                current_value = get_asset_current_value(asset.get('ticker'), asset.get('quantity', 1))
+                if current_value:
+                    asset_sector = asset.get('sector', 'Unknown')
+                    sector_data[asset_sector] += current_value
             
             if sector_data:
                 fig_sector = go.Figure(data=[go.Pie(
@@ -374,20 +423,12 @@ def main():
         
         with region:
             st.subheader("Region Distribution")
-            # Calculate region distribution
             region_data = defaultdict(float)
             for asset in assets_data:
-                asset_obj = Asset(
-                    ticker=asset['ticker'],
-                    isin=asset['isin'],
-                    purchase_price=asset['purchase_price'],
-                    quantity=asset['quantity'],
-                    date=asset['date'],
-                    exchange=asset['exchange']
-                )
-                asset_value =  asset_obj.current_value()
-                asset_region = asset.get('region', 'Unknown')
-                region_data[asset_region] += asset_value
+                current_value = get_asset_current_value(asset.get('ticker'), asset.get('quantity', 1))
+                if current_value:
+                    asset_region = asset.get('region', 'Unknown')
+                    region_data[asset_region] += current_value
             
             if region_data:
                 fig_region = go.Figure(data=[go.Pie(
@@ -407,21 +448,13 @@ def main():
         
         with asset_porfolio_percentage:
             st.subheader("Asset Distribution")
-            # Calculate individual asset percentage
             asset_percentages = {}
             
             for asset in assets_data:
-                asset_obj = Asset(
-                    ticker=asset['ticker'],
-                    isin=asset['isin'],
-                    purchase_price=asset['purchase_price'],
-                    quantity=asset['quantity'],
-                    date=asset['date'],
-                    exchange=asset['exchange']
-                )
-                asset_value =  asset_obj.current_value()
-                asset_name = f"{asset.get('ticker', 'Unknown')} - {asset.get('name', 'Unknown')}"
-                asset_percentages[asset_name] = asset_value
+                current_value = get_asset_current_value(asset.get('ticker'), asset.get('quantity', 1))
+                if current_value:
+                    asset_name = f"{asset.get('ticker', 'Unknown')} - {asset.get('name', 'Unknown')}"
+                    asset_percentages[asset_name] = current_value
             
             if asset_percentages:
                 fig_assets = go.Figure(data=[go.Pie(
@@ -476,80 +509,93 @@ def main():
                 exchange=asset['exchange']
             )
             
-            # Main row with metrics
             with st.container():
                 small_chart, ticker_col, value_col, total_pnl_col, total_pnl_pct_col, current_day_change_value_col, current_day_change_pct_col = st.columns([1, 1, 1, 1, 1, 1, 1])
                 
                 with small_chart:
-                    try:
-                        hist = yf.Ticker(asset['ticker']).history(period="3mo", interval="4h")
-                        if not hist.empty:
-                            chart_data = hist['Close'].values.tolist()
-                            spark_color = '#4CAF50' if chart_data[-1] >= chart_data[0] else '#F44336'
-                            
-                            # Calculate min and max for the range
-                            min_price = min(chart_data)
-                            max_price = max(chart_data)
-                            
-                            fig_spark = go.Figure()
-                            fig_spark.add_trace(go.Scatter(
-                                y=chart_data,
-                                mode='lines',
-                                line=dict(color=spark_color, width=1.5),
-                                fill='tozeroy',
-                                fillcolor=f'rgba({int(spark_color[1:3], 16)}, {int(spark_color[3:5], 16)}, {int(spark_color[5:7], 16)}, 0.2)'
-                            ))
-                            fig_spark.update_layout(
-                                showlegend=False,
-                                height=32,
-                                margin=dict(l=0, r=0, t=0, b=0),
-                                xaxis=dict(visible=False),
-                                yaxis=dict(
-                                    visible=False,
-                                    range=[min_price, max_price]  # Set exact range to min-max
-                                ),
-                                paper_bgcolor='rgba(0,0,0,0)',
-                                plot_bgcolor='rgba(0,0,0,0)'
-                            )
-                            st.plotly_chart(fig_spark, use_container_width=True, key=f"spark_{asset['ticker']}")
-                    except:
+                    chart_data = get_sparkline_data(asset['ticker'])
+                    if chart_data:
+                        spark_color = '#4CAF50' if chart_data[-1] >= chart_data[0] else '#F44336'
+                        
+                        min_price = min(chart_data)
+                        max_price = max(chart_data)
+                        
+                        fig_spark = go.Figure()
+                        fig_spark.add_trace(go.Scatter(
+                            y=chart_data,
+                            mode='lines',
+                            line=dict(color=spark_color, width=1.5),
+                            fill='tozeroy',
+                            fillcolor=f'rgba({int(spark_color[1:3], 16)}, {int(spark_color[3:5], 16)}, {int(spark_color[5:7], 16)}, 0.2)'
+                        ))
+                        fig_spark.update_layout(
+                            showlegend=False,
+                            height=32,
+                            margin=dict(l=0, r=0, t=0, b=0),
+                            xaxis=dict(visible=False),
+                            yaxis=dict(
+                                visible=False,
+                                range=[min_price, max_price]
+                            ),
+                            paper_bgcolor='rgba(0,0,0,0)',
+                            plot_bgcolor='rgba(0,0,0,0)'
+                        )
+                        st.plotly_chart(fig_spark, use_container_width=True, key=f"spark_{asset['ticker']}")
+                    else:
                         st.write("—")
                 
                 with ticker_col:
                     st.markdown(f"**{asset.get('ticker', 'N/A')}**")
                 
+                current_value = get_asset_current_value(asset.get('ticker'), asset.get('quantity', 1))
                 with value_col:
-                    st.markdown(f"${asset_obj.current_value():,.2f}")
+                    if current_value:
+                        st.markdown(f"${current_value:,.2f}")
+                    else:
+                        st.markdown("N/A")
+                
+                total_pnl, total_pnl_pct, day_change, day_change_pct = get_asset_metrics(
+                    asset.get('ticker'), 
+                    asset.get('quantity', 1), 
+                    asset.get('purchase_price', 0)
+                )
                 
                 with total_pnl_col:
-                    pnl = asset_obj.total_pnl()
-                    if pnl >= 0:
-                        st.markdown(f"<span style='color: #4CAF50;'>+${pnl:,.2f}</span>", unsafe_allow_html=True)
+                    if total_pnl is not None:
+                        if total_pnl >= 0:
+                            st.markdown(f"<span style='color: #4CAF50;'>+${total_pnl:,.2f}</span>", unsafe_allow_html=True)
+                        else:
+                            st.markdown(f"<span style='color: #F44336;'>-${-total_pnl:,.2f}</span>", unsafe_allow_html=True)
                     else:
-                        st.markdown(f"<span style='color: #F44336;'>-${-pnl:,.2f}</span>", unsafe_allow_html=True)
+                        st.markdown("N/A")
                 
                 with total_pnl_pct_col:
-                    pnl_pct = asset_obj.total_pnl_percentage()
-                    if pnl_pct >= 0:
-                        st.markdown(f"<span style='color: #4CAF50;'>+{pnl_pct:.2f}%</span>", unsafe_allow_html=True)
+                    if total_pnl_pct is not None:
+                        if total_pnl_pct >= 0:
+                            st.markdown(f"<span style='color: #4CAF50;'>+{total_pnl_pct:.2f}%</span>", unsafe_allow_html=True)
+                        else:
+                            st.markdown(f"<span style='color: #F44336;'>{total_pnl_pct:.2f}%</span>", unsafe_allow_html=True)
                     else:
-                        st.markdown(f"<span style='color: #F44336;'>{pnl_pct:.2f}%</span>", unsafe_allow_html=True)
+                        st.markdown("N/A")
                 
                 with current_day_change_value_col:
-                    day_change = asset_obj.current_day_change()
-                    if day_change >= 0:
-                        st.markdown(f"<span style='color: #4CAF50;'>+${day_change:,.2f}</span>", unsafe_allow_html=True)
+                    if day_change is not None:
+                        if day_change >= 0:
+                            st.markdown(f"<span style='color: #4CAF50;'>+${day_change:,.2f}</span>", unsafe_allow_html=True)
+                        else:
+                            st.markdown(f"<span style='color: #F44336;'>-${-day_change:,.2f}</span>", unsafe_allow_html=True)
                     else:
-                        st.markdown(f"<span style='color: #F44336;'>-${-day_change:,.2f}</span>", unsafe_allow_html=True)
+                        st.markdown("N/A")
                 
                 with current_day_change_pct_col:
-                    day_change_pct = asset_obj.current_day_change_percentage()
-                    if day_change_pct >= 0:
-                        st.markdown(f"<span style='color: #4CAF50;'>+{day_change_pct:.2f}%</span>", unsafe_allow_html=True)
+                    if day_change_pct is not None:
+                        if day_change_pct >= 0:
+                            st.markdown(f"<span style='color: #4CAF50;'>+{day_change_pct:.2f}%</span>", unsafe_allow_html=True)
+                        else:
+                            st.markdown(f"<span style='color: #F44336;'>{day_change_pct:.2f}%</span>", unsafe_allow_html=True)
                     else:
-                        st.markdown(f"<span style='color: #F44336;'>{day_change_pct:.2f}%</span>", unsafe_allow_html=True)
+                        st.markdown("N/A")
             
-            # Expandable details section
             with st.expander(f"View details for {asset.get('ticker', 'N/A')}", expanded=True):
                 # Candlestick chart for individual asset
                 st.subheader(f"{asset.get('name', 'N/A')} Price Chart")
@@ -705,6 +751,10 @@ def main():
                             try:
                                 dbManager.delete_asset(asset.get('id'))
                                 st.success(f"Asset {asset.get('ticker')} removed successfully!")
+                                st.session_state.assets_data = dbManager.get_all_assets()
+                                get_asset_current_value.clear()
+                                get_asset_metrics.clear()
+                                get_sparkline_data.clear()
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Error removing asset: {str(e)}")
@@ -746,6 +796,10 @@ def main():
                                 )
                                 st.success("Asset updated successfully!")
                                 st.session_state[f"modify_asset_{asset.get('id')}"] = False
+                                st.session_state.assets_data = dbManager.get_all_assets()
+                                get_asset_current_value.clear()
+                                get_asset_metrics.clear()
+                                get_sparkline_data.clear()
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Error updating asset: {str(e)}")
