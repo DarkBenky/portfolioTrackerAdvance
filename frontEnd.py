@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 from collections import defaultdict
 import yfinance as yf
 from datetime import datetime, timedelta
+import json
 
 st.set_page_config(page_title="Portfolio Tracker", layout="wide")
 
@@ -381,12 +382,13 @@ def main():
         
         if series_data:
             try:
-                renderLightweightCharts([
+                chart_config = [
                     {
                         "chart": chart_options,
                         "series": series_data
                     }
-                ], 'candlestick_portfolio')
+                ]
+                renderLightweightCharts(chart_config, 'portfolio_chart', key='portfolio_main_chart')
             except Exception as e:
                 st.error(f"Error rendering portfolio chart: {e}")
                 st.info("Make sure streamlit-lightweight-charts is installed")
@@ -646,12 +648,14 @@ def main():
                         }
                         
                         try:
-                            renderLightweightCharts([
+                            asset_chart_key = f"asset_chart_{asset.get('ticker', 'unknown')}_{asset.get('id', 0)}"
+                            chart_config = [
                                 {
                                     "chart": chart_options,
                                     "series": series_asset
                                 }
-                            ], f'detail_{asset["ticker"]}_{asset.get("id", "0")}')
+                            ]
+                            renderLightweightCharts(chart_config, 'asset_detail', key=asset_chart_key)
                         except Exception as e:
                             st.error(f"Error rendering chart: {e}")
                             import traceback
