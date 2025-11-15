@@ -66,7 +66,7 @@ if __name__ == "__main__":
         print("Starting Streamlit frontend on port 1234...")
         subprocess.run([
             sys.executable, "-m", "streamlit", "run", "frontEnd.py",
-            "--server.port=1234",
+            "--server.port=4321",
             "--server.address=0.0.0.0",
             "--logger.level=error"
         ], cwd=".")
