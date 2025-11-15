@@ -741,6 +741,174 @@ def main():
                         dist_policy = asset_obj.get_distribution_policy()
                         st.write(f"**Distribution Policy:** {dist_policy}")
                     st.markdown(f"[More info on ETFs](https://www.justetf.com/en/etf-profile.html?isin={asset.get('isin', 'N/A')})")
+                    
+                    if asset.get('top10_holdings'):
+                        st.markdown("---")
+                        st.subheader("Top 10 Holdings")
+                        
+                        holdings_data = asset.get('top10_holdings')
+                        if holdings_data:
+                            # First show the pie chart for overall distribution
+                            holding_symbols = [h[0] for h in holdings_data[:10]]
+                            holding_percentages = [h[1] * 100 if isinstance(h[1], float) and h[1] <= 1 else h[1] for h in holdings_data[:10]]
+                            
+                            fig_holdings = go.Figure(data=[go.Pie(
+                                labels=holding_symbols,
+                                values=holding_percentages,
+                                hole=.3,
+                                textposition='inside',
+                                textinfo='percent+label',
+                                marker_colors=['#26a69a', '#ef5350', '#4CAF50', '#2196F3', '#FF9800', 
+                                               '#9C27B0', '#00BCD4', '#FFEB3B', '#E91E63', '#795548']
+                            )])
+                            fig_holdings.update_layout(
+                                showlegend=False,
+                                height=350,
+                                margin=dict(l=10, r=10, t=10, b=10)
+                            )
+                            st.plotly_chart(fig_holdings, use_container_width=True)
+                            
+                            st.markdown("---")
+                            
+                            # Detailed holdings table with charts and metrics
+                            st.markdown("**Detailed Holdings Information:**")
+                            
+                            # Header row
+                            with st.container():
+                                h_chart, h_ticker, h_name, h_weight, h_price, h_change = st.columns([1, 1, 2, 1, 1, 1])
+                                with h_chart:
+                                    st.markdown("**Chart**")
+                                with h_ticker:
+                                    st.markdown("**Ticker**")
+                                with h_name:
+                                    st.markdown("**Name**")
+                                with h_weight:
+                                    st.markdown("**Weight**")
+                                with h_price:
+                                    st.markdown("**Price**")
+                                with h_change:
+                                    st.markdown("**Day Change**")
+                            
+                            st.markdown("---")
+                            
+                            # Display each holding with detailed info
+                            for idx, (symbol, percentage) in enumerate(holdings_data[:10], 1):
+                                try:
+                                    # Get holding info
+                                    holding_ticker = yf.Ticker(symbol)
+                                    holding_info = holding_ticker.info
+                                    
+                                    # Get holding name
+                                    holding_name = holding_info.get('shortName', holding_info.get('longName', 'N/A'))
+                                    
+                                    # Get current price
+                                    current_price = holding_info.get('regularMarketPrice', None)
+                                    
+                                    # Get day change
+                                    day_change_pct = None
+                                    try:
+                                        hist = holding_ticker.history(period="2d")
+                                        if not hist.empty and len(hist) >= 2:
+                                            yesterday_close = hist['Close'][-2]
+                                            today_close = hist['Close'][-1]
+                                            day_change = today_close - yesterday_close
+                                            day_change_pct = (day_change / yesterday_close) * 100 if yesterday_close != 0 else 0
+                                    except:
+                                        pass
+                                    
+                                    # Get sparkline data
+                                    sparkline_data = get_sparkline_data(symbol)
+                                    
+                                    pct_display = f"{percentage * 100:.2f}%" if isinstance(percentage, float) and percentage <= 1 else f"{percentage:.2f}%"
+                                    
+                                    with st.container():
+                                        h_chart, h_ticker, h_name, h_weight, h_price, h_change = st.columns([1, 1, 2, 1, 1, 1])
+                                        
+                                        with h_chart:
+                                            if sparkline_data:
+                                                spark_color = '#4CAF50' if sparkline_data[-1] >= sparkline_data[0] else '#F44336'
+                                                
+                                                min_price = min(sparkline_data)
+                                                max_price = max(sparkline_data)
+                                                
+                                                fig_spark = go.Figure()
+                                                fig_spark.add_trace(go.Scatter(
+                                                    y=sparkline_data,
+                                                    mode='lines',
+                                                    line=dict(color=spark_color, width=1.5),
+                                                    fill='tozeroy',
+                                                    fillcolor=f'rgba({int(spark_color[1:3], 16)}, {int(spark_color[3:5], 16)}, {int(spark_color[5:7], 16)}, 0.2)'
+                                                ))
+                                                fig_spark.update_layout(
+                                                    showlegend=False,
+                                                    height=32,
+                                                    margin=dict(l=0, r=0, t=0, b=0),
+                                                    xaxis=dict(visible=False),
+                                                    yaxis=dict(
+                                                        visible=False,
+                                                        range=[min_price, max_price]
+                                                    ),
+                                                    paper_bgcolor='rgba(0,0,0,0)',
+                                                    plot_bgcolor='rgba(0,0,0,0)'
+                                                )
+                                                st.plotly_chart(fig_spark, use_container_width=True, key=f"holding_spark_{asset.get('id')}_{symbol}_{idx}")
+                                            else:
+                                                st.write("—")
+                                        
+                                        with h_ticker:
+                                            st.markdown(f"**{symbol}**")
+                                        
+                                        with h_name:
+                                            st.write(holding_name[:30] + "..." if len(holding_name) > 30 else holding_name)
+                                        
+                                        with h_weight:
+                                            st.write(pct_display)
+                                        
+                                        with h_price:
+                                            if current_price:
+                                                st.write(f"${current_price:,.2f}")
+                                            else:
+                                                st.write("N/A")
+                                        
+                                        with h_change:
+                                            if day_change_pct is not None:
+                                                if day_change_pct >= 0:
+                                                    st.markdown(f"<span style='color: #4CAF50;'>+{day_change_pct:.2f}%</span>", unsafe_allow_html=True)
+                                                else:
+                                                    st.markdown(f"<span style='color: #F44336;'>{day_change_pct:.2f}%</span>", unsafe_allow_html=True)
+                                            else:
+                                                st.write("N/A")
+                                    
+                                    if idx < len(holdings_data):
+                                        st.divider()
+                                        
+                                except Exception as e:
+                                    # Fallback display if we can't fetch data
+                                    with st.container():
+                                        h_chart, h_ticker, h_name, h_weight, h_price, h_change = st.columns([1, 1, 2, 1, 1, 1])
+                                        
+                                        with h_chart:
+                                            st.write("—")
+                                        with h_ticker:
+                                            st.markdown(f"**{symbol}**")
+                                        with h_name:
+                                            st.write("N/A")
+                                        with h_weight:
+                                            pct_display = f"{percentage * 100:.2f}%" if isinstance(percentage, float) and percentage <= 1 else f"{percentage:.2f}%"
+                                            st.write(pct_display)
+                                        with h_price:
+                                            st.write("N/A")
+                                        with h_change:
+                                            st.write("N/A")
+                                    
+                                    if idx < len(holdings_data):
+                                        st.divider()
+                                    
+                                    print(f"Error fetching data for holding {symbol}: {e}")
+                        else:
+                            st.info("Holdings data not available")
+                    else:
+                        st.info("Holdings information not available for this ETF")
                 
                 st.markdown("---")
                 st.subheader("Asset Actions")
