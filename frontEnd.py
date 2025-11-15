@@ -388,7 +388,7 @@ def main():
                         "series": series_data
                     }
                 ]
-                renderLightweightCharts(chart_config, 'portfolio_chart', key='portfolio_main_chart')
+                renderLightweightCharts(chart_config, 'portfolio_main_chart')
             except Exception as e:
                 st.error(f"Error rendering portfolio chart: {e}")
                 st.info("Make sure streamlit-lightweight-charts is installed")
@@ -648,14 +648,14 @@ def main():
                         }
                         
                         try:
-                            asset_chart_key = f"asset_chart_{asset.get('ticker', 'unknown')}_{asset.get('id', 0)}"
+                            asset_chart_key = f"asset_detail_{asset.get('ticker', 'unknown')}_{asset.get('id', 0)}"
                             chart_config = [
                                 {
                                     "chart": chart_options,
                                     "series": series_asset
                                 }
                             ]
-                            renderLightweightCharts(chart_config, 'asset_detail', key=asset_chart_key)
+                            renderLightweightCharts(chart_config, asset_chart_key)
                         except Exception as e:
                             st.error(f"Error rendering chart: {e}")
                             import traceback
