@@ -7,6 +7,9 @@ from datetime import datetime, timedelta
 import streamlit as st
 import hashlib
 import json
+from yfinance_config import yfinance_session
+
+yf.set_tz_cache_location("/tmp/yfinance_cache")
 
 @st.cache_data(ttl=300)  # Cache for 5 minutes
 def get_candlestick_data_cached(ticker, period="1y", interval="1d"):
@@ -454,7 +457,7 @@ def clean_closes(data):
 
 def get_candlestick_data(ticker, period="1y", interval="1d"):
     try:
-        data = yf.download(ticker, period=period, interval=interval, progress=False)
+        data = yf.download(ticker, period=period, interval=interval, progress=False, session=yfinance_session, auto_adjust=True)
         
         if data.empty:
             return []
@@ -583,8 +586,8 @@ def get_portfolio_value_candlestick(assets_data, period="1y", interval="1d", add
             total_purchase_value += purchase_price * quantity
             
             try:
-                hist = yf.download(ticker, start=start_date, end=end_date, interval=interval, progress=False)
-
+                hist = yf.download(ticker, start=start_date, end=end_date, interval=interval, progress=False, session=yfinance_session, auto_adjust=True)
+                
                 if hist.empty:
                     continue
                 

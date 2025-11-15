@@ -9,6 +9,9 @@ from collections import defaultdict
 import yfinance as yf
 from datetime import datetime, timedelta
 import json
+from yfinance_config import yfinance_session
+
+yf.set_tz_cache_location("/tmp/yfinance_cache")
 
 st.set_page_config(page_title="Portfolio Tracker", layout="wide")
 
@@ -22,7 +25,7 @@ def search_ticker_info(identifier, search_type="ticker"):
             for exchange_suffix in exchanges:
                 ticker_symbol = identifier.upper() + exchange_suffix
                 try:
-                    ticker_obj = yf.Ticker(ticker_symbol)
+                    ticker_obj = yf.Ticker(ticker_symbol, session=yfinance_session)
                     info = ticker_obj.info
                     
                     if info and info.get('symbol'):
@@ -41,7 +44,7 @@ def search_ticker_info(identifier, search_type="ticker"):
             return results
         else:
             try:
-                ticker_obj = yf.Ticker(identifier)
+                ticker_obj = yf.Ticker(identifier, session=yfinance_session)
                 info = ticker_obj.info
                 
                 if info and info.get('symbol'):
@@ -69,7 +72,7 @@ def get_db_manager():
 @st.cache_data(ttl=60)
 def get_asset_current_value(ticker, quantity):
     try:
-        current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
+        current_price = yf.Ticker(ticker, session=yfinance_session).info.get('regularMarketPrice', None)
         if current_price is not None:
             return current_price * quantity
         return None
@@ -79,14 +82,14 @@ def get_asset_current_value(ticker, quantity):
 @st.cache_data(ttl=60)
 def get_asset_metrics(ticker, quantity, purchase_price):
     try:
-        current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
+        current_price = yf.Ticker(ticker, session=yfinance_session).info.get('regularMarketPrice', None)
         if current_price is None:
             return None, None, None, None
         
         total_pnl = (current_price - purchase_price) * quantity
         total_pnl_pct = ((current_price - purchase_price) / purchase_price) * 100
         
-        hist = yf.Ticker(ticker).history(period="2d")
+        hist = yf.Ticker(ticker, session=yfinance_session).history(period="2d")
         if hist.empty or len(hist) < 2:
             return total_pnl, total_pnl_pct, 0, 0
         
@@ -103,7 +106,7 @@ def get_asset_metrics(ticker, quantity, purchase_price):
 @st.cache_data(ttl=300)
 def get_sparkline_data(ticker):
     try:
-        hist = yf.Ticker(ticker).history(period="3mo", interval="4h")
+        hist = yf.Ticker(ticker, session=yfinance_session).history(period="3mo", interval="4h")
         if not hist.empty:
             return hist['Close'].values.tolist()
     except:
@@ -330,7 +333,7 @@ def main():
                         continue
                     
                     try:
-                        hist = yf.download(ticker, start=start_date, end=end_date, interval=CANDLE_PERIOD, progress=False)
+                        hist = yf.download(ticker, start=start_date, end=end_date, interval=CANDLE_PERIOD, progress=False, session=yfinance_session, auto_adjust=True)
                         if hist.empty:
                             continue
                         

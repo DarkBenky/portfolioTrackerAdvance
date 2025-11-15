@@ -5,6 +5,9 @@ from newspaper import Article
 from etf_holdings import get_etf_holdings
 import requests
 from bs4 import BeautifulSoup
+from yfinance_config import yfinance_session
+
+yf.set_tz_cache_location("/tmp/yfinance_cache")
 
 _finbert_model = None
 _finbert_tokenizer = None
@@ -76,7 +79,7 @@ class Asset:
         
         # Safely get current price
         try:
-            self.current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
+            self.current_price = yf.Ticker(ticker, session=yfinance_session).info.get('regularMarketPrice', None)
         except Exception as e:
             print(f"Warning: Could not get current price for {ticker}: {e}")
             self.current_price = None
@@ -99,7 +102,7 @@ class Asset:
 
     def get_name_from_ticker(self, ticker):
         try:
-            asset = yf.Ticker(ticker)
+            asset = yf.Ticker(ticker, session=yfinance_session)
             return asset.info.get('shortName', 'Unknown Asset')
         except Exception as e:
             print(f"Warning: Could not get name for {ticker}: {e}")
@@ -107,7 +110,7 @@ class Asset:
 
     def current_day_change(self):
         try:
-            asset = yf.Ticker(self.ticker)
+            asset = yf.Ticker(self.ticker, session=yfinance_session)
             hist = asset.history(period="2d")
             if hist.empty or len(hist) < 2:
                 return None
@@ -143,7 +146,7 @@ class Asset:
     
     def check_if_etf(self):
         try:
-            asset = yf.Ticker(self.ticker)
+            asset = yf.Ticker(self.ticker, session=yfinance_session)
             return asset.info.get('quoteType', '') == 'ETF'
         except Exception as e:
             print(f"Warning: Could not check if {self.ticker} is ETF: {e}")
@@ -151,7 +154,7 @@ class Asset:
     
     def get_sector(self):
         try:
-            asset = yf.Ticker(self.ticker)
+            asset = yf.Ticker(self.ticker, session=yfinance_session)
             return asset.info.get('sector', 'Unknown Sector')
         except Exception as e:
             print(f"Warning: Could not get sector for {self.ticker}: {e}")
@@ -159,7 +162,7 @@ class Asset:
     
     def get_region(self):
         try:
-            asset = yf.Ticker(self.ticker)
+            asset = yf.Ticker(self.ticker, session=yfinance_session)
             return asset.info.get('region', 'Unknown Region')
         except Exception as e:
             print(f"Warning: Could not get region for {self.ticker}: {e}")
@@ -167,7 +170,7 @@ class Asset:
     
     def get_past_year_performance(self):
         try:
-            asset = yf.Ticker(self.ticker)
+            asset = yf.Ticker(self.ticker, session=yfinance_session)
             hist = asset.history(period="1y")
             if hist.empty:
                 return None
@@ -180,7 +183,7 @@ class Asset:
     
     def get_past_5year_performance(self):
         try:
-            asset = yf.Ticker(self.ticker)
+            asset = yf.Ticker(self.ticker, session=yfinance_session)
             hist = asset.history(period="5y")
             if hist.empty:
                 return None
@@ -215,8 +218,7 @@ class Asset:
             return None
 
     def get_news(self):
-        # find latest news for the asset if etf append also news for top 10 holdings
-        asset = yf.Ticker(self.ticker)
+        asset = yf.Ticker(self.ticker, session=yfinance_session)
         try:
             news_items = asset.news
             for item in news_items[:3]:  # Limit to latest 3 news items
@@ -248,7 +250,7 @@ class Asset:
         if self.etf and self.top10_holdings:
             for holding, _ in self.top10_holdings:
                 try:
-                    holding_asset = yf.Ticker(holding)
+                    holding_asset = yf.Ticker(holding, session=yfinance_session)
                     holding_news_items = holding_asset.news
                     for item in holding_news_items[:3]:  # Limit to latest 3 news items
                         content = item.get('content', item)
@@ -276,11 +278,9 @@ class Asset:
                     print(f"Warning: Could not fetch news for holding {holding}: {e}")
     
     def update(self):
-        """Update asset data from yfinance API."""
         print(f"Updating data for {self.ticker}...")
         
-        # Update current price and PnL
-        self.current_price = yf.Ticker(self.ticker).info.get('regularMarketPrice', None)
+        self.current_price = yf.Ticker(self.ticker, session=yfinance_session).info.get('regularMarketPrice', None)
         if self.current_price is not None:
             self.current_pnl = (self.current_price - self.purchase_price) * self.quantity
             self.current_pnl_percentage = ((self.current_price - self.purchase_price) / self.purchase_price) * 100
@@ -311,20 +311,14 @@ class Asset:
         return f"Asset(name={self.name}, ticker={self.ticker}, isin={self.isin}, purchase_price={self.purchase_price}, quantity={self.quantity}, date={self.date}, exchange={self.exchange}, etf={self.etf}, sector={self.sector}, region={self.region}, pastYearPerformance={self.pastYearPerformance}, past5YearPerformance={self.past5YearPerformance}, top10_holdings={self.top10_holdings}, news_count={len(self.news)})"
     
     def current_value(self):
-        self.current_price = yf.Ticker(self.ticker).info.get('regularMarketPrice', None)
+        self.current_price = yf.Ticker(self.ticker, session=yfinance_session).info.get('regularMarketPrice', None)
         if self.current_price is not None:
             return self.current_price * self.quantity
         return None
 
     def get_ter(self):
-        """
-        Get Total Expense Ratio (TER) for ETF.
-        TER is the annual cost of owning the ETF as a percentage.
-        Tries multiple sources: yfinance, JustETF, ETFDB
-        """
-        # Try yfinance first
         try:
-            ticker_obj = yf.Ticker(self.ticker)
+            ticker_obj = yf.Ticker(self.ticker, session=yfinance_session)
             info = ticker_obj.info
             
             # Try different possible fields for expense ratio
@@ -432,15 +426,8 @@ class Asset:
         return None
     
     def get_distribution_policy(self):
-        """
-        Get distribution policy for ETF (Accumulating or Distributing).
-        - Distributing: pays out dividends to shareholders
-        - Accumulating: reinvests dividends automatically
-        Tries multiple sources: yfinance, JustETF, ETFDB
-        """
-        # Try yfinance first
         try:
-            ticker_obj = yf.Ticker(self.ticker)
+            ticker_obj = yf.Ticker(self.ticker, session=yfinance_session)
             info = ticker_obj.info
             
             # Check for dividend/distribution information
@@ -464,7 +451,7 @@ class Asset:
                 return "Distributing"
             
             # Try to infer from dividend payments
-            hist = yf.Ticker(self.ticker).history(period="1y")
+            hist = yf.Ticker(self.ticker, session=yfinance_session).history(period="1y")
             if 'Dividends' in hist.columns and hist['Dividends'].sum() > 0:
                 return "Distributing"
         except Exception as e:
