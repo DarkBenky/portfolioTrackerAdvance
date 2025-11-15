@@ -740,7 +740,7 @@ def main():
                     with etf_col2:
                         dist_policy = asset_obj.get_distribution_policy()
                         st.write(f"**Distribution Policy:** {dist_policy}")
-                    st.page_link("More info on ETFs", f"https://www.justetf.com/en/etf-profile.html?isin={asset.get('isin', 'N/A')}")
+                    st.markdown(f"[More info on ETFs](https://www.justetf.com/en/etf-profile.html?isin={asset.get('isin', 'N/A')})")
                 
                 st.markdown("---")
                 st.subheader("Asset Actions")
