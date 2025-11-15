@@ -1,10 +1,11 @@
+import curl_cffi
+curl_cffi.requests.Session(impersonate="chrome")
 import requests
 from bs4 import BeautifulSoup
 import yfinance as yf
 import re
 from typing import List, Dict, Optional, Tuple
 import time
-
 
 def get_holdings_from_yfinance(ticker: str) -> Optional[List[Tuple[str, float]]]:
     """

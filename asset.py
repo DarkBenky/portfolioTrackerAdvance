@@ -1,3 +1,5 @@
+import curl_cffi
+curl_cffi.requests.Session(impersonate="chrome")
 from transformers import BertTokenizer, BertForSequenceClassification
 from transformers import pipeline
 import yfinance as yf

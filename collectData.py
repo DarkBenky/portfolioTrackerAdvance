@@ -1,3 +1,5 @@
+import curl_cffi
+curl_cffi.requests.Session(impersonate="chrome")
 from asset import Asset, News
 import yfinance as yf
 import pandas as pd

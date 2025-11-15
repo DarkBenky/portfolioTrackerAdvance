@@ -1,3 +1,5 @@
+import curl_cffi
+curl_cffi.requests.Session(impersonate="chrome")
 import streamlit as st
 from asset import Asset
 from db_manager import DatabaseManager
@@ -8,7 +10,6 @@ import plotly.graph_objects as go
 from collections import defaultdict
 import yfinance as yf
 from datetime import datetime, timedelta
-import json
 
 st.set_page_config(page_title="Portfolio Tracker", layout="wide")
 

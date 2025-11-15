@@ -1,12 +1,9 @@
-"""
-Module for generating candlestick chart data from portfolio assets
-"""
+import curl_cffi
+curl_cffi.requests.Session(impersonate="chrome")
 import yfinance as yf
 import pandas as pd
 from datetime import datetime, timedelta
 import streamlit as st
-import hashlib
-import json
 
 @st.cache_data(ttl=300)
 def get_candlestick_data_cached(ticker, period="1y", interval="1d"):

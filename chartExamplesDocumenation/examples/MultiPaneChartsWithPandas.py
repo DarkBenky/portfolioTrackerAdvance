@@ -1,12 +1,13 @@
+import curl_cffi
+curl_cffi.requests.Session(impersonate="chrome")
 import streamlit as st
 from streamlit_lightweight_charts import renderLightweightCharts
-
 import json
 import numpy as np
 import yfinance as yf
-yf.set_user_agent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
-import pandas as pd
-import pandas_ta as ta
+# import pandas as pd
+# import pandas_ta as ta
+
 
 COLOR_BULL = 'rgba(38,166,154,0.9)' # #26a69a
 COLOR_BEAR = 'rgba(239,83,80,0.9)'  # #ef5350
