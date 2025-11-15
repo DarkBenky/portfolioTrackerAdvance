@@ -1,5 +1,6 @@
 import sqlite3
 import json
+import hashlib
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 from asset import Asset, News
@@ -65,6 +66,7 @@ class DatabaseManager:
                 author TEXT,
                 date_published TEXT,
                 sentiment REAL,
+                content_hash TEXT UNIQUE NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (asset_id) REFERENCES assets (id) ON DELETE CASCADE
             )
@@ -79,7 +81,15 @@ class DatabaseManager:
             CREATE INDEX IF NOT EXISTS idx_news_asset_id ON news(asset_id)
         ''')
         
+        self.cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_news_content_hash ON news(content_hash)
+        ''')
+        
         self.conn.commit()
+    
+    def _calculate_news_hash(self, title: str, summary: str, content: str) -> str:
+        combined = f"{title or ''}{summary or ''}{content or ''}"
+        return hashlib.sha256(combined.encode('utf-8')).hexdigest()
     
     def save_asset(self, asset: Asset) -> int:
         existing_asset = self.get_asset_by_ticker(asset.ticker)
@@ -159,13 +169,22 @@ class DatabaseManager:
             return asset_id
     
     def save_news(self, news: News, asset_id: Optional[int] = None) -> int:
+        content_hash = self._calculate_news_hash(news.title, news.summary, news.content)
+        
+        self.cursor.execute('SELECT id FROM news WHERE content_hash = ?', (content_hash,))
+        existing = self.cursor.fetchone()
+        
+        if existing:
+            print(f"Skipping duplicate news: {news.title[:50]}...")
+            return existing['id']
+        
         self.cursor.execute('''
             INSERT INTO news (
-                asset_id, title, content, summary, author, date_published, sentiment
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                asset_id, title, content, summary, author, date_published, sentiment, content_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
             asset_id, news.title, news.content, news.summary, news.author,
-            news.date_published, news.sentiment
+            news.date_published, news.sentiment, content_hash
         ))
         
         news_id = self.cursor.lastrowid
