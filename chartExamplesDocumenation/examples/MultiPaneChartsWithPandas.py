@@ -4,6 +4,7 @@ from streamlit_lightweight_charts import renderLightweightCharts
 import json
 import numpy as np
 import yfinance as yf
+yf.set_user_agent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
 import pandas as pd
 import pandas_ta as ta
 
