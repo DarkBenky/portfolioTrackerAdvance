@@ -682,7 +682,7 @@ def get_individual_asset_candlestick(asset, period="1y", interval="1d", addition
             })
         
         if include_performance_area and weighted_data:
-            reference_value = purchase_price * quantity
+            reference_value = purchase_price
             perf_area = create_performance_area(weighted_data, reference_value)
             if perf_area:
                 if additional_series is None:
