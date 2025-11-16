@@ -124,6 +124,70 @@ def get_sparkline_data(ticker):
         pass
     return None
 
+@st.cache_data(ttl=300)
+def get_holding_info(symbol):
+    try:
+        holding_ticker = yf.Ticker(symbol)
+        holding_info = holding_ticker.info
+        
+        holding_name = holding_info.get('shortName', holding_info.get('longName', 'N/A'))
+        current_price = holding_info.get('regularMarketPrice', None)
+        
+        day_change_pct = None
+        try:
+            hist = holding_ticker.history(period="2d")
+            if not hist.empty and len(hist) >= 2:
+                yesterday_close = hist['Close'][-2]
+                today_close = hist['Close'][-1]
+                day_change = today_close - yesterday_close
+                day_change_pct = (day_change / yesterday_close) * 100 if yesterday_close != 0 else 0
+        except:
+            pass
+        
+        return {
+            'name': holding_name,
+            'price': current_price,
+            'day_change_pct': day_change_pct
+        }
+    except Exception as e:
+        print(f"Error fetching info for {symbol}: {e}")
+        return None
+
+@st.cache_data(ttl=300)
+def get_portfolio_chart_data(assets_tuple, start_date, end_date, candle_period):
+    all_data = {}
+    
+    # Convert tuple back to list of dicts for processing
+    assets_data = [{'ticker': ticker, 'quantity': quantity} for ticker, quantity in assets_tuple]
+    
+    for asset in assets_data:
+        ticker = asset.get('ticker')
+        quantity = asset.get('quantity', 0)
+        if not ticker or quantity == 0:
+            continue
+        
+        try:
+            hist = yf.download(ticker, start=start_date, end=end_date, interval=candle_period, progress=False)
+            if hist.empty:
+                continue
+            
+            for idx, row in hist.iterrows():
+                date_key = idx.strftime("%Y-%m-%d %H:%M:%S") if candle_period == "4h" else idx.strftime("%Y-%m-%d")
+                if date_key not in all_data:
+                    all_data[date_key] = {
+                        'open': [], 'high': [], 'low': [], 'close': [], 'date': idx
+                    }
+                
+                quantity_float = float(quantity)
+                all_data[date_key]['open'].append(float(row['Open']) * quantity_float)
+                all_data[date_key]['high'].append(float(row['High']) * quantity_float)
+                all_data[date_key]['low'].append(float(row['Low']) * quantity_float)
+                all_data[date_key]['close'].append(float(row['Close']) * quantity_float)
+        except:
+            continue
+    
+    return all_data
+
 def main():
     dbManager = DatabaseManager("portfolio.db")
     
@@ -132,6 +196,9 @@ def main():
     
     if 'home_currency' not in st.session_state:
         st.session_state.home_currency = 'EUR'
+    
+    if 'expanded_assets' not in st.session_state:
+        st.session_state.expanded_assets = set()
     
     assets_data = st.session_state.assets_data
 
@@ -368,39 +435,15 @@ def main():
             else:
                 start_date = end_date - timedelta(days=10000)
             
-            cache_key = f"portfolio_data_{PERIOD}_{CANDLE_PERIOD}"
-            if cache_key not in st.session_state:
-                all_data = {}
-                
-                for asset in assets_data:
-                    ticker = asset.get('ticker')
-                    quantity = asset.get('quantity', 0)
-                    if not ticker or quantity == 0:
-                        continue
-                    
-                    try:
-                        hist = yf.download(ticker, start=start_date, end=end_date, interval=CANDLE_PERIOD, progress=False)
-                        if hist.empty:
-                            continue
-                        
-                        for idx, row in hist.iterrows():
-                            date_key = idx.strftime("%Y-%m-%d %H:%M:%S") if CANDLE_PERIOD == "4h" else idx.strftime("%Y-%m-%d")
-                            if date_key not in all_data:
-                                all_data[date_key] = {
-                                    'open': [], 'high': [], 'low': [], 'close': [], 'date': idx
-                                }
-                            
-                            quantity_float = float(quantity)
-                            all_data[date_key]['open'].append(float(row['Open']) * quantity_float)
-                            all_data[date_key]['high'].append(float(row['High']) * quantity_float)
-                            all_data[date_key]['low'].append(float(row['Low']) * quantity_float)
-                            all_data[date_key]['close'].append(float(row['Close']) * quantity_float)
-                    except:
-                        continue
-                
-                st.session_state[cache_key] = all_data
-            else:
-                all_data = st.session_state[cache_key]
+            # Use cached function instead of session state
+            # Convert assets to tuple for caching (lists aren't hashable)
+            assets_tuple = tuple((a.get('ticker'), a.get('quantity', 0)) for a in assets_data)
+            all_data = get_portfolio_chart_data(
+                assets_tuple,
+                start_date,
+                end_date,
+                CANDLE_PERIOD
+            )
             
             # Build candlestick data for indicators
             portfolio_candlestick_data = []
@@ -546,29 +589,151 @@ def main():
         st.markdown("---")
         st.subheader("Portfolio Assets")
         
+        # Search and filter section
+        search_col, sort_col, clear_col = st.columns([3, 2, 1])
+        
+        with search_col:
+            search_query = st.text_input(
+                "Search assets (Ticker or ISIN)",
+                placeholder="Enter ticker or ISIN...",
+                key="asset_search"
+            )
+        
+        with sort_col:
+            sort_by = st.selectbox(
+                "Sort by",
+                ["Default", "Total Value ↓", "Total Value ↑", "Total P/L ↓", "Total P/L ↑", 
+                 "Total P/L % ↓", "Total P/L % ↑", "Day Change ↓", "Day Change ↑", "Ticker A-Z", "Ticker Z-A"],
+                key="asset_sort"
+            )
+        
+        with clear_col:
+            st.markdown("<br>", unsafe_allow_html=True)
+            if st.button("Clear", key="clear_search", use_container_width=True):
+                st.session_state.asset_search = ""
+                st.rerun()
+        
+        # Filter assets based on search
+        filtered_assets = []
+        for asset in assets_data:
+            if search_query:
+                ticker = asset.get('ticker', '').lower()
+                isin = asset.get('isin', '').lower()
+                name = asset.get('name', '').lower()
+                query = search_query.lower()
+                
+                if query in ticker or query in isin or query in name:
+                    filtered_assets.append(asset)
+            else:
+                filtered_assets.append(asset)
+        
+        # Calculate metrics for sorting
+        assets_with_metrics = []
+        for asset in filtered_assets:
+            asset_currency = asset.get('currency', 'USD')
+            current_value = get_asset_current_value(
+                asset.get('ticker'), 
+                asset.get('quantity', 1), 
+                asset_currency, 
+                home_currency
+            )
+            total_pnl, total_pnl_pct, day_change, day_change_pct = get_asset_metrics(
+                asset.get('ticker'), 
+                asset.get('quantity', 1), 
+                asset.get('purchase_price', 0),
+                asset_currency,
+                home_currency
+            )
+            
+            assets_with_metrics.append({
+                'asset': asset,
+                'current_value': current_value or 0,
+                'total_pnl': total_pnl or 0,
+                'total_pnl_pct': total_pnl_pct or 0,
+                'day_change': day_change or 0,
+                'ticker': asset.get('ticker', '')
+            })
+        
+        # Sort assets
+        if sort_by == "Total Value ↓":
+            assets_with_metrics.sort(key=lambda x: x['current_value'], reverse=True)
+        elif sort_by == "Total Value ↑":
+            assets_with_metrics.sort(key=lambda x: x['current_value'])
+        elif sort_by == "Total P/L ↓":
+            assets_with_metrics.sort(key=lambda x: x['total_pnl'], reverse=True)
+        elif sort_by == "Total P/L ↑":
+            assets_with_metrics.sort(key=lambda x: x['total_pnl'])
+        elif sort_by == "Total P/L % ↓":
+            assets_with_metrics.sort(key=lambda x: x['total_pnl_pct'], reverse=True)
+        elif sort_by == "Total P/L % ↑":
+            assets_with_metrics.sort(key=lambda x: x['total_pnl_pct'])
+        elif sort_by == "Day Change ↓":
+            assets_with_metrics.sort(key=lambda x: x['day_change'], reverse=True)
+        elif sort_by == "Day Change ↑":
+            assets_with_metrics.sort(key=lambda x: x['day_change'])
+        elif sort_by == "Ticker A-Z":
+            assets_with_metrics.sort(key=lambda x: x['ticker'])
+        elif sort_by == "Ticker Z-A":
+            assets_with_metrics.sort(key=lambda x: x['ticker'], reverse=True)
+        
+        # Show results count
+        if search_query:
+            st.caption(f"Found {len(filtered_assets)} asset(s)")
+        
+        if not filtered_assets:
+            st.info("No assets found matching your search criteria.")
+            return
+        
+        # Summary statistics for filtered assets
+        total_value = sum(x['current_value'] for x in assets_with_metrics)
+        total_pnl_sum = sum(x['total_pnl'] for x in assets_with_metrics)
+        total_day_change = sum(x['day_change'] for x in assets_with_metrics)
+        
+        summary_col1, summary_col2, summary_col3, summary_col4 = st.columns(4)
+        with summary_col1:
+            st.metric("Assets", len(filtered_assets))
+        with summary_col2:
+            st.metric("Total Value", f"{currency_symbol}{total_value:,.2f}")
+        with summary_col3:
+            st.metric(
+                "Total P/L", 
+                f"{currency_symbol}{abs(total_pnl_sum):,.2f}",
+                delta=f"{total_pnl_sum:+,.2f}",
+                delta_color="normal" if total_pnl_sum >= 0 else "inverse"
+            )
+        with summary_col4:
+            st.metric(
+                "Day Change", 
+                f"{currency_symbol}{abs(total_day_change):,.2f}",
+                delta=f"{total_day_change:+,.2f}",
+                delta_color="normal" if total_day_change >= 0 else "inverse"
+            )
+        
         # Header row
+        st.markdown("---")
         with st.container():
             small_chart, ticker_col, value_col, total_pnl_col, total_pnl_pct_col, current_day_change_value_col, current_day_change_pct_col = st.columns([1, 1, 1, 1, 1, 1, 1])
             
             with small_chart:
                 st.markdown("**Chart**")
             with ticker_col:
-                st.markdown("**Ticker**")
+                st.markdown("**Ticker**" + (" ▼" if "Ticker" in sort_by and "↓" in sort_by else " ▲" if "Ticker" in sort_by else ""))
             with value_col:
-                st.markdown("**Value**")
+                st.markdown("**Value**" + (" ▼" if "Total Value ↓" == sort_by else " ▲" if "Total Value ↑" == sort_by else ""))
             with total_pnl_col:
-                st.markdown("**Total P/L**")
+                st.markdown("**Total P/L**" + (" ▼" if "Total P/L ↓" == sort_by else " ▲" if "Total P/L ↑" == sort_by else ""))
             with total_pnl_pct_col:
-                st.markdown("**Total P/L %**")
+                st.markdown("**Total P/L %**" + (" ▼" if "Total P/L % ↓" == sort_by else " ▲" if "Total P/L % ↑" == sort_by else ""))
             with current_day_change_value_col:
-                st.markdown("**Day Change**")
+                st.markdown("**Day Change**" + (" ▼" if "Day Change ↓" == sort_by else " ▲" if "Day Change ↑" == sort_by else ""))
             with current_day_change_pct_col:
                 st.markdown("**Day Change %**")
         
         st.divider()
         
-        # Asset rows
-        for asset in assets_data:
+        # Asset rows - use sorted and filtered list
+        for asset_data in assets_with_metrics:
+            asset = asset_data['asset']
             asset_obj = Asset(
                 ticker=asset['ticker'],
                 isin=asset['isin'],
@@ -675,7 +840,7 @@ def main():
                     else:
                         st.markdown("N/A")
             
-            with st.expander(f"View details for {asset.get('ticker', 'N/A')}", expanded=True):
+            with st.expander(f"View details for {asset.get('ticker', 'N/A')}", expanded=False):
                 # Candlestick chart for individual asset
                 st.subheader(f"{asset.get('name', 'N/A')} Price Chart")
                 
@@ -754,13 +919,18 @@ def main():
                 # Display news in 3-column grid
                 if all_news:
                     st.subheader("Recent News")
+                    
+                    # Show only first 6 news items by default
+                    show_all_news = st.checkbox("Show all news", key=f"show_all_news_{asset.get('id')}")
+                    news_to_show = all_news if show_all_news else all_news[:6]
+                    
                     # Process news in groups of 3
-                    for i in range(0, min(len(all_news), 9), 3):
+                    for i in range(0, len(news_to_show), 3):
                         cols = st.columns(3)
                         for col_idx, col in enumerate(cols):
                             news_idx = i + col_idx
-                            if news_idx < len(all_news):
-                                news_item = all_news[news_idx]
+                            if news_idx < len(news_to_show):
+                                news_item = news_to_show[news_idx]
                                 with col:
                                     with st.container(border=True):
                                         # Title
@@ -855,10 +1025,12 @@ def main():
                             )
                             st.plotly_chart(fig_holdings, use_container_width=True, key=f"holdings_pie_{asset.get('id', 0)}_{asset.get('ticker', 'unknown')}")
                             
-                            st.markdown("---")
-                            
-                            # Detailed holdings table with charts and metrics
-                            st.markdown("**Detailed Holdings Information:**")
+                            # Only show detailed holdings if user wants to see them
+                            if st.checkbox("Show detailed holdings information", key=f"show_holdings_{asset.get('id')}"):
+                                st.markdown("---")
+                                
+                                # Detailed holdings table with charts and metrics
+                                st.markdown("**Detailed Holdings Information:**")
                             
                             # Header row
                             with st.container():
@@ -881,27 +1053,17 @@ def main():
                             # Display each holding with detailed info
                             for idx, (symbol, percentage) in enumerate(holdings_data[:10], 1):
                                 try:
-                                    # Get holding info
-                                    holding_ticker = yf.Ticker(symbol)
-                                    holding_info = holding_ticker.info
+                                    # Get holding info using cached function
+                                    holding_data = get_holding_info(symbol)
                                     
-                                    # Get holding name
-                                    holding_name = holding_info.get('shortName', holding_info.get('longName', 'N/A'))
-                                    
-                                    # Get current price
-                                    current_price = holding_info.get('regularMarketPrice', None)
-                                    
-                                    # Get day change
-                                    day_change_pct = None
-                                    try:
-                                        hist = holding_ticker.history(period="2d")
-                                        if not hist.empty and len(hist) >= 2:
-                                            yesterday_close = hist['Close'][-2]
-                                            today_close = hist['Close'][-1]
-                                            day_change = today_close - yesterday_close
-                                            day_change_pct = (day_change / yesterday_close) * 100 if yesterday_close != 0 else 0
-                                    except:
-                                        pass
+                                    if holding_data:
+                                        holding_name = holding_data['name']
+                                        current_price = holding_data['price']
+                                        day_change_pct = holding_data['day_change_pct']
+                                    else:
+                                        holding_name = 'N/A'
+                                        current_price = None
+                                        day_change_pct = None
                                     
                                     # Get sparkline data
                                     sparkline_data = get_sparkline_data(symbol)
@@ -1120,88 +1282,177 @@ def main():
             st.info("No news available yet")
     
     st.divider()
-    st.subheader("News Feed")
     
-    # Collect all news from all assets
-    all_news_detailed = []
-    for asset in assets_data:
-        asset_id = asset.get('id')
-        asset_ticker = asset.get('ticker')
-        asset_name = asset.get('name')
-        for news_item in asset.get('news', []):
-            news_item['asset_id'] = asset_id
-            news_item['asset_ticker'] = asset_ticker
-            news_item['asset_name'] = asset_name
-            all_news_detailed.append(news_item)
+    # Use tabs to avoid rendering everything at once
+    news_tab1, news_tab2 = st.tabs(["Latest News", "News Feed"])
     
-    # Sort by date_published (newest first)
-    all_news_detailed.sort(key=lambda x: x.get('date_published', ''), reverse=True)
-    
-    if all_news_detailed:
-        # Filter options
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            selected_sentiment = st.multiselect("Filter by Sentiment", 
-                                               ["Positive", "Neutral", "Negative"], 
-                                               default=["Positive", "Neutral", "Negative"])
-        with col2:
-            selected_ticker = st.multiselect("Filter by Asset", 
-                                            list(set([n.get('asset_ticker') for n in all_news_detailed])),
-                                            default=list(set([n.get('asset_ticker') for n in all_news_detailed])))
+    with news_tab1:
+        st.subheader("Latest News")
+    with news_tab1:
+        st.subheader("Latest News")
         
-        # Filter news based on selections
-        filtered_news = []
-        for news_item in all_news_detailed:
-            sentiment = news_item.get('sentiment', 0)
-            if sentiment > 0.3:
-                sentiment_label = "Positive"
-            elif sentiment < -0.3:
-                sentiment_label = "Negative"
-            else:
-                sentiment_label = "Neutral"
+        # Collect all news from all assets
+        all_news_detailed = []
+        for asset in assets_data:
+            asset_id = asset.get('id')
+            asset_ticker = asset.get('ticker')
+            asset_name = asset.get('name')
+            for news_item in asset.get('news', []):
+                news_item['asset_id'] = asset_id
+                news_item['asset_ticker'] = asset_ticker
+                news_item['asset_name'] = asset_name
+                all_news_detailed.append(news_item)
+        
+        # Sort by date_published (newest first)
+        all_news_detailed.sort(key=lambda x: x.get('date_published', ''), reverse=True)
+        
+        if all_news_detailed:
+            # Show only top 10 most recent
+            for idx, news_item in enumerate(all_news_detailed[:10]):
+                with st.container(border=True):
+                    # Header with sentiment
+                    col1, col2, col3 = st.columns([2, 2, 1])
+                    
+                    with col1:
+                        st.markdown(f"**{news_item.get('title', 'N/A')}**")
+                    
+                    with col2:
+                        ticker = news_item.get('asset_ticker', 'N/A')
+                        name = news_item.get('asset_name', 'N/A')
+                        st.caption(f"{ticker} - {name}")
+                    
+                    with col3:
+                        sentiment = news_item.get('sentiment', 0)
+                        if sentiment > 0.3:
+                            st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                        elif sentiment < -0.3:
+                            st.markdown(f"<span style='color: #F44336; font-weight: bold;'>Negative ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                        else:
+                            st.markdown(f"<span style='color: #9E9E9E; font-weight: bold;'>Neutral ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                    
+                    # Metadata
+                    author = news_item.get('author', 'Unknown')
+                    date = news_item.get('date_published', 'N/A')
+                    st.caption(f"📰 {author} | Published: {date}")
+                    
+                    # Summary
+                    summary = news_item.get('summary', '')
+                    if summary:
+                        st.info(f"**Summary:** {summary}")
+                    
+                    # Full content in expander
+                    if news_item.get('content', ''):
+                        with st.expander("Read full article"):
+                            st.write(news_item.get('content', 'No content available'))
+        else:
+            st.info("No news available for your portfolio yet.")
+    
+    with news_tab2:
+        # Collect all news from all assets
+        all_news_detailed = []
+        for asset in assets_data:
+            asset_id = asset.get('id')
+            asset_ticker = asset.get('ticker')
+            asset_name = asset.get('name')
+            for news_item in asset.get('news', []):
+                news_item['asset_id'] = asset_id
+                news_item['asset_ticker'] = asset_ticker
+                news_item['asset_name'] = asset_name
+                all_news_detailed.append(news_item)
+        
+        # Sort by date_published (newest first)
+        all_news_detailed.sort(key=lambda x: x.get('date_published', ''), reverse=True)
+        
+        if all_news_detailed:
+            # Filter options
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                selected_sentiment = st.multiselect("Filter by Sentiment", 
+                                                   ["Positive", "Neutral", "Negative"], 
+                                                   default=["Positive", "Neutral", "Negative"],
+                                                   key="news_feed_sentiment")
+            with col2:
+                selected_ticker = st.multiselect("Filter by Asset", 
+                                                list(set([n.get('asset_ticker') for n in all_news_detailed])),
+                                                default=list(set([n.get('asset_ticker') for n in all_news_detailed])),
+                                                key="news_feed_ticker")
             
-            if sentiment_label in selected_sentiment and news_item.get('asset_ticker') in selected_ticker:
-                filtered_news.append(news_item)
-        
-        # Display filtered news
-        for idx, news_item in enumerate(filtered_news):
-            with st.container(border=True):
-                # Header with sentiment
-                col1, col2, col3 = st.columns([2, 2, 1])
+            # Filter news based on selections
+            filtered_news = []
+            for news_item in all_news_detailed:
+                sentiment = news_item.get('sentiment', 0)
+                if sentiment > 0.3:
+                    sentiment_label = "Positive"
+                elif sentiment < -0.3:
+                    sentiment_label = "Negative"
+                else:
+                    sentiment_label = "Neutral"
                 
-                with col1:
-                    st.markdown(f"**{news_item.get('title', 'N/A')}**")
-                
-                with col2:
-                    ticker = news_item.get('asset_ticker', 'N/A')
-                    name = news_item.get('asset_name', 'N/A')
-                    st.caption(f"{ticker} - {name}")
-                
-                with col3:
-                    sentiment = news_item.get('sentiment', 0)
-                    if sentiment > 0.3:
-                        st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
-                    elif sentiment < -0.3:
-                        st.markdown(f"<span style='color: #F44336; font-weight: bold;'>Negative ({sentiment:.2f})</span>", unsafe_allow_html=True)
-                    else:
-                        st.markdown(f"<span style='color: #9E9E9E; font-weight: bold;'>Neutral ({sentiment:.2f})</span>", unsafe_allow_html=True)
-                
-                # Metadata
-                author = news_item.get('author', 'Unknown')
-                date = news_item.get('date_published', 'N/A')
-                st.caption(f"📰 {author} | Published: {date}")
-                
-                # Summary
-                summary = news_item.get('summary', '')
-                if summary:
-                    st.info(f"**Summary:** {summary}")
-                
-                # Full content in expander
-                if news_item.get('content', ''):
-                    with st.expander("Read full article"):
-                        st.write(news_item.get('content', 'No content available'))
-    else:
-        st.info("No news available for your portfolio yet.")
+                if sentiment_label in selected_sentiment and news_item.get('asset_ticker') in selected_ticker:
+                    filtered_news.append(news_item)
+            
+            # Pagination
+            items_per_page = 10
+            total_pages = (len(filtered_news) - 1) // items_per_page + 1 if filtered_news else 1
+            
+            if 'news_page' not in st.session_state:
+                st.session_state.news_page = 0
+            
+            col1, col2, col3 = st.columns([1, 2, 1])
+            with col1:
+                if st.button("◀ Previous", disabled=st.session_state.news_page == 0):
+                    st.session_state.news_page -= 1
+                    st.rerun()
+            with col2:
+                st.markdown(f"<center>Page {st.session_state.news_page + 1} of {total_pages}</center>", unsafe_allow_html=True)
+            with col3:
+                if st.button("Next ▶", disabled=st.session_state.news_page >= total_pages - 1):
+                    st.session_state.news_page += 1
+                    st.rerun()
+            
+            start_idx = st.session_state.news_page * items_per_page
+            end_idx = start_idx + items_per_page
+            page_news = filtered_news[start_idx:end_idx]
+            
+            # Display filtered news
+            for idx, news_item in enumerate(page_news):
+                with st.container(border=True):
+                    # Header with sentiment
+                    col1, col2, col3 = st.columns([2, 2, 1])
+                    
+                    with col1:
+                        st.markdown(f"**{news_item.get('title', 'N/A')}**")
+                    
+                    with col2:
+                        ticker = news_item.get('asset_ticker', 'N/A')
+                        name = news_item.get('asset_name', 'N/A')
+                        st.caption(f"{ticker} - {name}")
+                    
+                    with col3:
+                        sentiment = news_item.get('sentiment', 0)
+                        if sentiment > 0.3:
+                            st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                        elif sentiment < -0.3:
+                            st.markdown(f"<span style='color: #F44336; font-weight: bold;'>Negative ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                        else:
+                            st.markdown(f"<span style='color: #9E9E9E; font-weight: bold;'>Neutral ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                    
+                    # Metadata
+                    author = news_item.get('author', 'Unknown')
+                    date = news_item.get('date_published', 'N/A')
+                    st.caption(f"📰 {author} | Published: {date}")
+                    
+                    # Summary
+                    summary = news_item.get('summary', '')
+                    if summary:
+                        st.info(f"**Summary:** {summary}")
+                    
+                    # Full content in expander
+                    if news_item.get('content', ''):
+                        with st.expander("Read full article"):
+                            st.write(news_item.get('content', 'No content available'))
+        else:
+            st.info("No news available for your portfolio yet.")
 
 
 if __name__ == "__main__":
