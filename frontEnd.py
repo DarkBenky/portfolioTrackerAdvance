@@ -497,7 +497,7 @@ def main():
                 asset_currency = asset.get('currency', 'USD')
                 current_value = get_asset_current_value(
                     asset.get('ticker'), 
-                    asset.get('quantity', 1), 
+                    asset.get('quantity', 0), 
                     asset_currency, 
                     home_currency
                 )
@@ -528,7 +528,7 @@ def main():
                 asset_currency = asset.get('currency', 'USD')
                 current_value = get_asset_current_value(
                     asset.get('ticker'), 
-                    asset.get('quantity', 1), 
+                    asset.get('quantity', 0), 
                     asset_currency, 
                     home_currency
                 )
@@ -560,7 +560,7 @@ def main():
                 asset_currency = asset.get('currency', 'USD')
                 current_value = get_asset_current_value(
                     asset.get('ticker'), 
-                    asset.get('quantity', 1), 
+                    asset.get('quantity', 0), 
                     asset_currency, 
                     home_currency
                 )
@@ -633,13 +633,13 @@ def main():
             asset_currency = asset.get('currency', 'USD')
             current_value = get_asset_current_value(
                 asset.get('ticker'), 
-                asset.get('quantity', 1), 
+                asset.get('quantity', 0), 
                 asset_currency, 
                 home_currency
             )
             total_pnl, total_pnl_pct, day_change, day_change_pct = get_asset_metrics(
                 asset.get('ticker'), 
-                asset.get('quantity', 1), 
+                asset.get('quantity', 0), 
                 asset.get('purchase_price', 0),
                 asset_currency,
                 home_currency
@@ -786,7 +786,7 @@ def main():
                 
                 current_value = get_asset_current_value(
                     asset.get('ticker'), 
-                    asset.get('quantity', 1), 
+                    asset.get('quantity', 0), 
                     asset_currency, 
                     home_currency
                 )
@@ -798,7 +798,7 @@ def main():
                 
                 total_pnl, total_pnl_pct, day_change, day_change_pct = get_asset_metrics(
                     asset.get('ticker'), 
-                    asset.get('quantity', 1), 
+                    asset.get('quantity', 0), 
                     asset.get('purchase_price', 0),
                     asset_currency,
                     home_currency
