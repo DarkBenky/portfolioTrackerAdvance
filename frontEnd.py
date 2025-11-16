@@ -1228,45 +1228,46 @@ def main():
             
             st.divider()
     
-    with news_col:
-        st.subheader("Latest News")
-        
-        # Collect all news from all assets
-        all_news = []
+    # Collect all news once (before using in sidebar and tabs)
+    if 'all_news_cache' not in st.session_state or st.session_state.get('news_cache_version') != len(assets_data):
+        all_news_detailed = []
         for asset in assets_data:
             asset_id = asset.get('id')
             asset_ticker = asset.get('ticker')
+            asset_name = asset.get('name')
             for news_item in asset.get('news', []):
                 news_item['asset_id'] = asset_id
                 news_item['asset_ticker'] = asset_ticker
-                all_news.append(news_item)
+                news_item['asset_name'] = asset_name
+                all_news_detailed.append(news_item)
         
-        # Sort by date_published (newest first)
-        all_news.sort(key=lambda x: x.get('date_published', ''), reverse=True)
+        all_news_detailed.sort(key=lambda x: x.get('date_published', ''), reverse=True)
+        st.session_state.all_news_cache = all_news_detailed
+        st.session_state.news_cache_version = len(assets_data)
+    else:
+        all_news_detailed = st.session_state.all_news_cache
+    
+    with news_col:
+        st.subheader("Latest News")
         
-        # Display news
-        if all_news:
-            for news_item in all_news[:5]:  # Show top 5 most recent
+        if all_news_detailed:
+            for news_item in all_news_detailed[:5]:
                 with st.container(border=True):
                     col1, col2 = st.columns([3, 1])
                     
                     with col1:
-                        # Title
                         st.markdown(f"**{news_item.get('title', 'N/A')}**")
                         
-                        # Metadata
                         author = news_item.get('author', 'Unknown')
                         date = news_item.get('date_published', 'N/A')
                         ticker = news_item.get('asset_ticker', 'N/A')
                         st.caption(f"📰 {author} | {ticker} | {date}")
                         
-                        # Summary
                         summary = news_item.get('summary', '')
                         if summary:
                             st.write(summary)
                     
                     with col2:
-                        # Sentiment indicator
                         sentiment = news_item.get('sentiment', 0)
                         if sentiment > 0.3:
                             st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
@@ -1288,169 +1289,138 @@ def main():
     
     with news_tab1:
         st.subheader("Latest News")
-    with news_tab1:
-        st.subheader("Latest News")
-        
-        # Collect all news from all assets
-        all_news_detailed = []
-        for asset in assets_data:
-            asset_id = asset.get('id')
-            asset_ticker = asset.get('ticker')
-            asset_name = asset.get('name')
-            for news_item in asset.get('news', []):
-                news_item['asset_id'] = asset_id
-                news_item['asset_ticker'] = asset_ticker
-                news_item['asset_name'] = asset_name
-                all_news_detailed.append(news_item)
-        
-        # Sort by date_published (newest first)
-        all_news_detailed.sort(key=lambda x: x.get('date_published', ''), reverse=True)
         
         if all_news_detailed:
-            # Show only top 10 most recent
-            for idx, news_item in enumerate(all_news_detailed[:10]):
-                with st.container(border=True):
-                    # Header with sentiment
-                    col1, col2, col3 = st.columns([2, 2, 1])
-                    
-                    with col1:
-                        st.markdown(f"**{news_item.get('title', 'N/A')}**")
-                    
-                    with col2:
-                        ticker = news_item.get('asset_ticker', 'N/A')
-                        name = news_item.get('asset_name', 'N/A')
-                        st.caption(f"{ticker} - {name}")
-                    
-                    with col3:
-                        sentiment = news_item.get('sentiment', 0)
-                        if sentiment > 0.3:
-                            st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
-                        elif sentiment < -0.3:
-                            st.markdown(f"<span style='color: #F44336; font-weight: bold;'>Negative ({sentiment:.2f})</span>", unsafe_allow_html=True)
-                        else:
-                            st.markdown(f"<span style='color: #9E9E9E; font-weight: bold;'>Neutral ({sentiment:.2f})</span>", unsafe_allow_html=True)
-                    
-                    # Metadata
-                    author = news_item.get('author', 'Unknown')
-                    date = news_item.get('date_published', 'N/A')
-                    st.caption(f"📰 {author} | Published: {date}")
-                    
-                    # Summary
-                    summary = news_item.get('summary', '')
-                    if summary:
-                        st.info(f"**Summary:** {summary}")
-                    
-                    # Full content in expander
-                    if news_item.get('content', ''):
-                        with st.expander("Read full article"):
-                            st.write(news_item.get('content', 'No content available'))
+            with st.container():
+                for idx, news_item in enumerate(all_news_detailed[:10]):
+                    with st.container(border=True):
+                        col1, col2, col3 = st.columns([2, 2, 1])
+                        
+                        with col1:
+                            st.markdown(f"**{news_item.get('title', 'N/A')}**")
+                        
+                        with col2:
+                            ticker = news_item.get('asset_ticker', 'N/A')
+                            name = news_item.get('asset_name', 'N/A')
+                            st.caption(f"{ticker} - {name}")
+                        
+                        with col3:
+                            sentiment = news_item.get('sentiment', 0)
+                            if sentiment > 0.3:
+                                st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                            elif sentiment < -0.3:
+                                st.markdown(f"<span style='color: #F44336; font-weight: bold;'>Negative ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                            else:
+                                st.markdown(f"<span style='color: #9E9E9E; font-weight: bold;'>Neutral ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                        
+                        author = news_item.get('author', 'Unknown')
+                        date = news_item.get('date_published', 'N/A')
+                        st.caption(f"📰 {author} | Published: {date}")
+                        
+                        summary = news_item.get('summary', '')
+                        if summary:
+                            st.info(f"**Summary:** {summary}")
+                        
+                        if news_item.get('content', ''):
+                            with st.expander("Read full article"):
+                                st.write(news_item.get('content', 'No content available'))
         else:
             st.info("No news available for your portfolio yet.")
     
     with news_tab2:
-        # Collect all news from all assets
-        all_news_detailed = []
-        for asset in assets_data:
-            asset_id = asset.get('id')
-            asset_ticker = asset.get('ticker')
-            asset_name = asset.get('name')
-            for news_item in asset.get('news', []):
-                news_item['asset_id'] = asset_id
-                news_item['asset_ticker'] = asset_ticker
-                news_item['asset_name'] = asset_name
-                all_news_detailed.append(news_item)
-        
-        # Sort by date_published (newest first)
-        all_news_detailed.sort(key=lambda x: x.get('date_published', ''), reverse=True)
-        
         if all_news_detailed:
-            # Filter options
-            col1, col2, col3 = st.columns(3)
-            with col1:
-                selected_sentiment = st.multiselect("Filter by Sentiment", 
-                                                   ["Positive", "Neutral", "Negative"], 
-                                                   default=["Positive", "Neutral", "Negative"],
-                                                   key="news_feed_sentiment")
-            with col2:
-                selected_ticker = st.multiselect("Filter by Asset", 
-                                                list(set([n.get('asset_ticker') for n in all_news_detailed])),
-                                                default=list(set([n.get('asset_ticker') for n in all_news_detailed])),
-                                                key="news_feed_ticker")
-            
-            # Filter news based on selections
-            filtered_news = []
-            for news_item in all_news_detailed:
-                sentiment = news_item.get('sentiment', 0)
-                if sentiment > 0.3:
-                    sentiment_label = "Positive"
-                elif sentiment < -0.3:
-                    sentiment_label = "Negative"
-                else:
-                    sentiment_label = "Neutral"
-                
-                if sentiment_label in selected_sentiment and news_item.get('asset_ticker') in selected_ticker:
-                    filtered_news.append(news_item)
-            
-            # Pagination
-            items_per_page = 10
-            total_pages = (len(filtered_news) - 1) // items_per_page + 1 if filtered_news else 1
-            
+            # Initialize filter session state
+            if 'news_sentiment_filter' not in st.session_state:
+                st.session_state.news_sentiment_filter = ["Positive", "Neutral", "Negative"]
+            if 'news_ticker_filter' not in st.session_state:
+                st.session_state.news_ticker_filter = list(set([n.get('asset_ticker') for n in all_news_detailed]))
             if 'news_page' not in st.session_state:
                 st.session_state.news_page = 0
             
-            col1, col2, col3 = st.columns([1, 2, 1])
-            with col1:
-                if st.button("◀ Previous", disabled=st.session_state.news_page == 0):
-                    st.session_state.news_page -= 1
-                    st.rerun()
-            with col2:
-                st.markdown(f"<center>Page {st.session_state.news_page + 1} of {total_pages}</center>", unsafe_allow_html=True)
-            with col3:
-                if st.button("Next ▶", disabled=st.session_state.news_page >= total_pages - 1):
-                    st.session_state.news_page += 1
-                    st.rerun()
+            with st.container():
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    selected_sentiment = st.multiselect("Filter by Sentiment", 
+                                                       ["Positive", "Neutral", "Negative"], 
+                                                       default=st.session_state.news_sentiment_filter,
+                                                       key="news_feed_sentiment")
+                    if selected_sentiment != st.session_state.news_sentiment_filter:
+                        st.session_state.news_sentiment_filter = selected_sentiment
+                        st.session_state.news_page = 0
+                with col2:
+                    available_tickers = list(set([n.get('asset_ticker') for n in all_news_detailed]))
+                    selected_ticker = st.multiselect("Filter by Asset", 
+                                                    available_tickers,
+                                                    default=[t for t in st.session_state.news_ticker_filter if t in available_tickers],
+                                                    key="news_feed_ticker")
+                    if selected_ticker != st.session_state.news_ticker_filter:
+                        st.session_state.news_ticker_filter = selected_ticker
+                        st.session_state.news_page = 0
             
-            start_idx = st.session_state.news_page * items_per_page
-            end_idx = start_idx + items_per_page
-            page_news = filtered_news[start_idx:end_idx]
-            
-            # Display filtered news
-            for idx, news_item in enumerate(page_news):
-                with st.container(border=True):
-                    # Header with sentiment
-                    col1, col2, col3 = st.columns([2, 2, 1])
+            # Filter news based on selections
+            with st.container():
+                filtered_news = []
+                for news_item in all_news_detailed:
+                    sentiment = news_item.get('sentiment', 0)
+                    if sentiment > 0.3:
+                        sentiment_label = "Positive"
+                    elif sentiment < -0.3:
+                        sentiment_label = "Negative"
+                    else:
+                        sentiment_label = "Neutral"
                     
-                    with col1:
-                        st.markdown(f"**{news_item.get('title', 'N/A')}**")
-                    
-                    with col2:
-                        ticker = news_item.get('asset_ticker', 'N/A')
-                        name = news_item.get('asset_name', 'N/A')
-                        st.caption(f"{ticker} - {name}")
-                    
-                    with col3:
-                        sentiment = news_item.get('sentiment', 0)
-                        if sentiment > 0.3:
-                            st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
-                        elif sentiment < -0.3:
-                            st.markdown(f"<span style='color: #F44336; font-weight: bold;'>Negative ({sentiment:.2f})</span>", unsafe_allow_html=True)
-                        else:
-                            st.markdown(f"<span style='color: #9E9E9E; font-weight: bold;'>Neutral ({sentiment:.2f})</span>", unsafe_allow_html=True)
-                    
-                    # Metadata
-                    author = news_item.get('author', 'Unknown')
-                    date = news_item.get('date_published', 'N/A')
-                    st.caption(f"📰 {author} | Published: {date}")
-                    
-                    # Summary
-                    summary = news_item.get('summary', '')
-                    if summary:
-                        st.info(f"**Summary:** {summary}")
-                    
-                    # Full content in expander
-                    if news_item.get('content', ''):
-                        with st.expander("Read full article"):
-                            st.write(news_item.get('content', 'No content available'))
+                    if sentiment_label in st.session_state.news_sentiment_filter and news_item.get('asset_ticker') in st.session_state.news_ticker_filter:
+                        filtered_news.append(news_item)
+                
+                items_per_page = 10
+                total_pages = (len(filtered_news) - 1) // items_per_page + 1 if filtered_news else 1
+                
+                col1, col2, col3 = st.columns([1, 2, 1])
+                with col1:
+                    if st.button("◀ Previous", disabled=st.session_state.news_page == 0, key="news_prev"):
+                        st.session_state.news_page -= 1
+                with col2:
+                    st.markdown(f"<center>Page {st.session_state.news_page + 1} of {total_pages}</center>", unsafe_allow_html=True)
+                with col3:
+                    if st.button("Next ▶", disabled=st.session_state.news_page >= total_pages - 1, key="news_next"):
+                        st.session_state.news_page += 1
+                
+                start_idx = st.session_state.news_page * items_per_page
+                end_idx = start_idx + items_per_page
+                page_news = filtered_news[start_idx:end_idx]
+                
+                for idx, news_item in enumerate(page_news):
+                    with st.container(border=True):
+                        col1, col2, col3 = st.columns([2, 2, 1])
+                        
+                        with col1:
+                            st.markdown(f"**{news_item.get('title', 'N/A')}**")
+                        
+                        with col2:
+                            ticker = news_item.get('asset_ticker', 'N/A')
+                            name = news_item.get('asset_name', 'N/A')
+                            st.caption(f"{ticker} - {name}")
+                        
+                        with col3:
+                            sentiment = news_item.get('sentiment', 0)
+                            if sentiment > 0.3:
+                                st.markdown(f"<span style='color: #4CAF50; font-weight: bold;'>Positive ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                            elif sentiment < -0.3:
+                                st.markdown(f"<span style='color: #F44336; font-weight: bold;'>Negative ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                            else:
+                                st.markdown(f"<span style='color: #9E9E9E; font-weight: bold;'>Neutral ({sentiment:.2f})</span>", unsafe_allow_html=True)
+                        
+                        author = news_item.get('author', 'Unknown')
+                        date = news_item.get('date_published', 'N/A')
+                        st.caption(f"📰 {author} | Published: {date}")
+                        
+                        summary = news_item.get('summary', '')
+                        if summary:
+                            st.info(f"**Summary:** {summary}")
+                        
+                        if news_item.get('content', ''):
+                            with st.expander("Read full article"):
+                                st.write(news_item.get('content', 'No content available'))
         else:
             st.info("No news available for your portfolio yet.")
 
