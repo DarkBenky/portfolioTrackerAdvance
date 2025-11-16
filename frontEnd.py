@@ -853,7 +853,7 @@ def main():
                                 height=350,
                                 margin=dict(l=10, r=10, t=10, b=10)
                             )
-                            st.plotly_chart(fig_holdings, use_container_width=True)
+                            st.plotly_chart(fig_holdings, use_container_width=True, key=f"holdings_pie_{asset.get('id', 0)}_{asset.get('ticker', 'unknown')}")
                             
                             st.markdown("---")
                             
