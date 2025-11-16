@@ -64,6 +64,320 @@ def search_ticker_info(identifier, search_type="ticker"):
         print(f"Error searching for {identifier}: {e}")
         return []
 
+@st.cache_data(ttl=300)
+def get_enhanced_sector(ticker, api_sector, is_etf=False, top10_holdings=None):
+    """Returns list of all sectors for the asset"""
+    sectors = []
+    
+    if is_etf and top10_holdings:
+        sector_weights = defaultdict(float)
+        
+        for holding_ticker, weight in top10_holdings[:10]:
+            try:
+                holding_info = yf.Ticker(holding_ticker).info
+                holding_sector = holding_info.get('sector', holding_info.get('industry', 'Unknown'))
+                
+                if holding_sector and holding_sector.lower() not in ['unknown', 'n/a', 'none', '']:
+                    if holding_sector not in sectors:
+                        sectors.append(holding_sector)
+                    weight_value = weight if isinstance(weight, (int, float)) else (weight * 100 if weight < 1 else weight)
+                    sector_weights[holding_sector] += weight_value
+            except:
+                continue
+        
+        if sectors:
+            # Sort sectors by weight
+            sectors = sorted(sectors, key=lambda x: sector_weights.get(x, 0), reverse=True)
+            return sectors
+    
+    if api_sector and api_sector != 'Unknown Sector' and api_sector.lower() not in ['unknown', 'n/a', 'none']:
+        return [api_sector]
+    
+    try:
+        ticker_info = yf.Ticker(ticker).info
+        category = ticker_info.get('category', '')
+        quote_type = ticker_info.get('quoteType', '')
+        industry = ticker_info.get('industry', '')
+        
+        if quote_type == 'ETF':
+            if 'bond' in category.lower():
+                return ['Fixed Income']
+            elif 'tech' in category.lower() or 'technology' in category.lower():
+                return ['Technology']
+            elif 'real estate' in category.lower() or 'reit' in category.lower():
+                return ['Real Estate']
+            elif 'health' in category.lower():
+                return ['Healthcare']
+            elif 'energy' in category.lower():
+                return ['Energy']
+            elif 'financ' in category.lower():
+                return ['Financial Services']
+            elif 'consumer' in category.lower():
+                return ['Consumer']
+            elif 'industr' in category.lower():
+                return ['Industrials']
+            elif 'defens' in category.lower() or 'aerospace' in category.lower():
+                return ['Defense & Aerospace']
+            else:
+                return ['Mixed Sectors']
+        
+        if industry and industry.lower() not in ['unknown', 'n/a', 'none']:
+            return [industry]
+        
+    except:
+        pass
+    
+    return ['Other']
+
+@st.cache_data(ttl=300)
+def get_enhanced_region(ticker, exchange, api_region, is_etf=False, top10_holdings=None):
+    """Returns list of all countries for the asset"""
+    countries = []
+    
+    if is_etf and top10_holdings:
+        country_weights = defaultdict(float)
+        
+        for holding_ticker, weight in top10_holdings[:10]:
+            try:
+                holding_info = yf.Ticker(holding_ticker).info
+                holding_country = holding_info.get('country', '')
+                holding_exchange = holding_info.get('exchange', '')
+                
+                # Get country from API or infer from exchange
+                country = holding_country if holding_country else _infer_country_from_exchange(holding_exchange, holding_ticker)
+                
+                if country and country.lower() not in ['unknown', 'n/a', 'none', '']:
+                    if country not in countries:
+                        countries.append(country)
+                    weight_value = weight if isinstance(weight, (int, float)) else (weight * 100 if weight < 1 else weight)
+                    country_weights[country] += weight_value
+            except:
+                continue
+        
+        if countries:
+            # Sort countries by weight
+            countries = sorted(countries, key=lambda x: country_weights.get(x, 0), reverse=True)
+            return countries
+    
+    # Fallback: get country from ticker info or infer from exchange
+    try:
+        ticker_info = yf.Ticker(ticker).info
+        country = ticker_info.get('country', '')
+        
+        if country and country.lower() not in ['unknown', 'n/a', 'none', '']:
+            return [country]
+    except:
+        pass
+    
+    # Infer from exchange
+    country = _infer_country_from_exchange(exchange, ticker)
+    if country:
+        return [country]
+    
+    if api_region and api_region != 'Unknown Region' and api_region.lower() not in ['unknown', 'n/a', 'none']:
+        return [api_region]
+    
+    return ['Global']
+
+@st.cache_data(ttl=300)
+def get_country(ticker, exchange, api_country='', is_etf=False, top10_holdings=None):
+    if is_etf and top10_holdings:
+        country_weights = defaultdict(float)
+        total_weight = 0
+        
+        for holding_ticker, weight in top10_holdings[:10]:
+            try:
+                holding_info = yf.Ticker(holding_ticker).info
+                holding_country = holding_info.get('country', '')
+                
+                if holding_country and holding_country.lower() not in ['unknown', 'n/a', 'none', '']:
+                    weight_value = weight if isinstance(weight, (int, float)) else (weight * 100 if weight < 1 else weight)
+                    country_weights[holding_country] += weight_value
+                    total_weight += weight_value
+            except:
+                continue
+        
+        if country_weights and total_weight > 0:
+            sorted_countries = sorted(country_weights.items(), key=lambda x: x[1], reverse=True)
+            
+            if len(sorted_countries) == 1:
+                return sorted_countries[0][0]
+            elif len(sorted_countries) >= 2:
+                top_country = sorted_countries[0]
+                second_country = sorted_countries[1]
+                
+                top_pct = top_country[1] / total_weight
+                
+                if top_pct > 0.7:
+                    return top_country[0]
+                elif top_pct > 0.5:
+                    return f"{top_country[0]} & {second_country[0]}"
+                else:
+                    top_3 = sorted_countries[:3]
+                    countries_str = ", ".join([c[0] for c in top_3])
+                    return f"Multi-Country ({countries_str})"
+    
+    try:
+        ticker_info = yf.Ticker(ticker).info
+        country = ticker_info.get('country', '')
+        
+        if country and country.lower() not in ['unknown', 'n/a', 'none', '']:
+            return country
+    except:
+        pass
+    
+    return _infer_country_from_exchange(exchange, ticker)
+
+def _infer_country_from_exchange(exchange, ticker):
+    exchange_to_country = {
+        'NYQ': 'United States',
+        'NMS': 'United States',
+        'NGM': 'United States',
+        'NCM': 'United States',
+        'PCX': 'United States',
+        'ASE': 'United States',
+        'BATS': 'United States',
+        'LSE': 'United Kingdom',
+        'LON': 'United Kingdom',
+        'FRA': 'Germany',
+        'ETR': 'Germany',
+        'GER': 'Germany',
+        'PAR': 'France',
+        'EPA': 'France',
+        'AMS': 'Netherlands',
+        'BRU': 'Belgium',
+        'SWX': 'Switzerland',
+        'VIE': 'Austria',
+        'HKG': 'Hong Kong',
+        'SHA': 'China',
+        'SHZ': 'China',
+        'JPX': 'Japan',
+        'TYO': 'Japan',
+        'KRX': 'South Korea',
+        'ASX': 'Australia',
+        'TSX': 'Canada',
+        'TSE': 'Canada',
+    }
+    
+    if exchange:
+        exchange_upper = exchange.upper()
+        for ex_code, country in exchange_to_country.items():
+            if ex_code in exchange_upper:
+                return country
+    
+    ticker_upper = ticker.upper()
+    if ticker_upper.endswith('.L'):
+        return 'United Kingdom'
+    elif ticker_upper.endswith('.DE') or ticker_upper.endswith('.F'):
+        return 'Germany'
+    elif ticker_upper.endswith('.PA'):
+        return 'France'
+    elif ticker_upper.endswith('.AS'):
+        return 'Netherlands'
+    elif ticker_upper.endswith('.BR'):
+        return 'Belgium'
+    elif ticker_upper.endswith('.SW'):
+        return 'Switzerland'
+    elif ticker_upper.endswith('.HK'):
+        return 'Hong Kong'
+    elif ticker_upper.endswith('.T'):
+        return 'Japan'
+    elif ticker_upper.endswith('.AX'):
+        return 'Australia'
+    elif ticker_upper.endswith('.TO'):
+        return 'Canada'
+    
+    return 'United States'
+
+def _determine_region_from_country_or_exchange(country, exchange, ticker):
+    exchange_to_region = {
+        'NYQ': 'US',
+        'NMS': 'US',
+        'NGM': 'US',
+        'NCM': 'US',
+        'PCX': 'US',
+        'ASE': 'US',
+        'BATS': 'US',
+        'LSE': 'UK',
+        'LON': 'UK',
+        'FRA': 'Europe',
+        'ETR': 'Europe',
+        'GER': 'Europe',
+        'PAR': 'Europe',
+        'EPA': 'Europe',
+        'AMS': 'Europe',
+        'BRU': 'Europe',
+        'SWX': 'Europe',
+        'VIE': 'Europe',
+        'HKG': 'Asia',
+        'SHA': 'Asia',
+        'SHZ': 'Asia',
+        'JPX': 'Asia',
+        'TYO': 'Asia',
+        'KRX': 'Asia',
+        'ASX': 'Australia',
+        'TSX': 'Canada',
+        'TSE': 'Canada',
+    }
+    
+    if exchange:
+        exchange_upper = exchange.upper()
+        for ex_code, region in exchange_to_region.items():
+            if ex_code in exchange_upper:
+                return region
+    
+    ticker_upper = ticker.upper()
+    if ticker_upper.endswith('.L'):
+        return 'UK'
+    elif ticker_upper.endswith('.DE') or ticker_upper.endswith('.F') or ticker_upper.endswith('.PA') or ticker_upper.endswith('.AS') or ticker_upper.endswith('.BR') or ticker_upper.endswith('.SW'):
+        return 'Europe'
+    elif ticker_upper.endswith('.HK'):
+        return 'Asia'
+    elif ticker_upper.endswith('.T'):
+        return 'Asia'
+    elif ticker_upper.endswith('.AX'):
+        return 'Australia'
+    elif ticker_upper.endswith('.TO'):
+        return 'Canada'
+    
+    if country:
+        country_lower = country.lower()
+        if country_lower in ['united states', 'us', 'usa']:
+            return 'US'
+        elif country_lower in ['united kingdom', 'uk', 'gb']:
+            return 'UK'
+        elif country_lower in ['germany', 'france', 'netherlands', 'belgium', 'switzerland', 'spain', 'italy', 'ireland']:
+            return 'Europe'
+        elif country_lower in ['china', 'japan', 'hong kong', 'singapore', 'south korea', 'taiwan', 'india']:
+            return 'Asia'
+        elif country_lower in ['canada']:
+            return 'Canada'
+        elif country_lower in ['australia']:
+            return 'Australia'
+    
+    try:
+        ticker_info = yf.Ticker(ticker).info
+        info_country = ticker_info.get('country', '')
+        
+        if info_country:
+            country_lower = info_country.lower()
+            if country_lower in ['united states', 'us', 'usa']:
+                return 'US'
+            elif country_lower in ['united kingdom', 'uk', 'gb']:
+                return 'UK'
+            elif country_lower in ['germany', 'france', 'netherlands', 'belgium', 'switzerland', 'spain', 'italy', 'ireland']:
+                return 'Europe'
+            elif country_lower in ['china', 'japan', 'hong kong', 'singapore', 'south korea', 'taiwan', 'india']:
+                return 'Asia'
+            elif country_lower in ['canada']:
+                return 'Canada'
+            elif country_lower in ['australia']:
+                return 'Australia'
+    except:
+        pass
+    
+    return 'US'
+
 @st.cache_resource
 def get_db_manager():
     return DatabaseManager("portfolio.db")
@@ -488,7 +802,7 @@ def main():
             st.info("No data available for the selected period and interval")
 
         st.markdown("---")
-        sector, region, asset_porfolio_percentage = st.columns(3)
+        sector, region, asset_dist = st.columns(3)
         
         with sector:
             st.subheader("Sector Distribution")
@@ -502,28 +816,51 @@ def main():
                     home_currency
                 )
                 if current_value:
-                    asset_sector = asset.get('sector', 'Unknown')
-                    sector_data[asset_sector] += current_value
+                    api_sector = asset.get('sector', 'Unknown Sector')
+                    is_etf = asset.get('etf', False)
+                    top10_holdings = asset.get('top10_holdings', None)
+                    asset_sectors = get_enhanced_sector(
+                        asset.get('ticker'), 
+                        api_sector, 
+                        is_etf=is_etf,
+                        top10_holdings=top10_holdings
+                    )
+                    # Distribute value across all sectors
+                    if isinstance(asset_sectors, list) and len(asset_sectors) > 0:
+                        value_per_sector = current_value / len(asset_sectors)
+                        for sector_name in asset_sectors:
+                            sector_data[sector_name] += value_per_sector
+                    else:
+                        sector_data[asset_sectors] += current_value
             
             if sector_data:
                 fig_sector = go.Figure(data=[go.Pie(
                     labels=list(sector_data.keys()),
                     values=list(sector_data.values()),
                     hole=.3,
-                    marker_colors=['#26a69a', '#ef5350', '#4CAF50', '#2196F3', '#FF9800', '#9C27B0', '#00BCD4', '#FFEB3B']
+                    marker_colors=['#26a69a', '#ef5350', '#4CAF50', '#2196F3', '#FF9800', '#9C27B0', 
+                                 '#00BCD4', '#FFEB3B', '#E91E63', '#795548', '#607D8B', '#FFC107',
+                                 '#673AB7', '#3F51B5', '#009688', '#8BC34A']
                 )])
                 fig_sector.update_layout(
                     showlegend=True,
-                    height=350,
-                    margin=dict(l=20, r=20, t=30, b=20)
+                    height=400,
+                    margin=dict(l=20, r=20, t=30, b=20),
+                    legend=dict(
+                        orientation="v",
+                        yanchor="middle",
+                        y=0.5,
+                        xanchor="left",
+                        x=1.02
+                    )
                 )
                 st.plotly_chart(fig_sector, use_container_width=True)
             else:
                 st.info("No sector data available")
         
         with region:
-            st.subheader("Region Distribution")
-            region_data = defaultdict(float)
+            st.subheader("Country Distribution")
+            country_data = defaultdict(float)
             for asset in assets_data:
                 asset_currency = asset.get('currency', 'USD')
                 current_value = get_asset_current_value(
@@ -533,26 +870,50 @@ def main():
                     home_currency
                 )
                 if current_value:
-                    asset_region = asset.get('region', 'Unknown')
-                    region_data[asset_region] += current_value
+                    api_region = asset.get('region', 'Unknown Region')
+                    is_etf = asset.get('etf', False)
+                    top10_holdings = asset.get('top10_holdings', None)
+                    asset_countries = get_enhanced_region(
+                        asset.get('ticker'), 
+                        asset.get('exchange', ''),
+                        api_region,
+                        is_etf=is_etf,
+                        top10_holdings=top10_holdings
+                    )
+                    # Distribute value across all countries
+                    if isinstance(asset_countries, list) and len(asset_countries) > 0:
+                        value_per_country = current_value / len(asset_countries)
+                        for country_name in asset_countries:
+                            country_data[country_name] += value_per_country
+                    else:
+                        country_data[asset_countries] += current_value
             
-            if region_data:
-                fig_region = go.Figure(data=[go.Pie(
-                    labels=list(region_data.keys()),
-                    values=list(region_data.values()),
+            if country_data:
+                fig_country = go.Figure(data=[go.Pie(
+                    labels=list(country_data.keys()),
+                    values=list(country_data.values()),
                     hole=.3,
-                    marker_colors=['#2196F3', '#4CAF50', '#FF9800', '#9C27B0', '#00BCD4', '#E91E63']
+                    marker_colors=['#2196F3', '#4CAF50', '#FF9800', '#9C27B0', '#00BCD4', '#E91E63', 
+                                 '#FFC107', '#795548', '#673AB7', '#3F51B5', '#03A9F4', '#009688',
+                                 '#8BC34A', '#CDDC39', '#FFEB3B', '#F44336']
                 )])
-                fig_region.update_layout(
+                fig_country.update_layout(
                     showlegend=True,
-                    height=350,
-                    margin=dict(l=20, r=20, t=30, b=20)
+                    height=400,
+                    margin=dict(l=20, r=20, t=30, b=20),
+                    legend=dict(
+                        orientation="v",
+                        yanchor="middle",
+                        y=0.5,
+                        xanchor="left",
+                        x=1.02
+                    )
                 )
-                st.plotly_chart(fig_region, use_container_width=True)
+                st.plotly_chart(fig_country, use_container_width=True)
             else:
-                st.info("No region data available")
+                st.info("No country data available")
         
-        with asset_porfolio_percentage:
+        with asset_dist:
             st.subheader("Asset Distribution")
             asset_percentages = {}
             
@@ -575,12 +936,21 @@ def main():
                     hole=.3,
                     textposition='inside',
                     textinfo='percent',
-                    marker_colors=['#26a69a', '#ef5350', '#4CAF50', '#2196F3', '#FF9800', '#9C27B0', '#00BCD4', '#FFEB3B', '#E91E63', '#795548']
+                    marker_colors=['#26a69a', '#ef5350', '#4CAF50', '#2196F3', '#FF9800', '#9C27B0', 
+                                 '#00BCD4', '#FFEB3B', '#E91E63', '#795548', '#607D8B', '#FFC107',
+                                 '#673AB7', '#3F51B5', '#009688', '#8BC34A']
                 )])
                 fig_assets.update_layout(
                     showlegend=True,
-                    height=350,
-                    margin=dict(l=20, r=20, t=30, b=20)
+                    height=400,
+                    margin=dict(l=20, r=20, t=30, b=20),
+                    legend=dict(
+                        orientation="v",
+                        yanchor="middle",
+                        y=0.5,
+                        xanchor="left",
+                        x=1.02
+                    )
                 )
                 st.plotly_chart(fig_assets, use_container_width=True)
             else:
@@ -697,16 +1067,16 @@ def main():
         with summary_col3:
             st.metric(
                 "Total P/L", 
-                f"{currency_symbol}{abs(total_pnl_sum):,.2f}",
+                f"{currency_symbol}{total_pnl_sum:,.2f}",
                 delta=f"{total_pnl_sum:+,.2f}",
                 delta_color="normal" if total_pnl_sum >= 0 else "inverse"
             )
         with summary_col4:
             st.metric(
                 "Day Change", 
-                f"{currency_symbol}{abs(total_day_change):,.2f}",
+                f"{currency_symbol}{total_day_change:,.2f}",
                 delta=f"{total_day_change:+,.2f}",
-                delta_color="normal" if total_day_change >= 0 else "inverse"
+                delta_color="normal" if total_pnl_sum >= 0 else "inverse"
             )
         
         # Header row
