@@ -1,1 +1,2 @@
 - [ ] add small model that will predict next prices
+- [ ] different accounts
