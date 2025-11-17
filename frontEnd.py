@@ -11,10 +11,11 @@ from collections import defaultdict
 import yfinance as yf
 from datetime import datetime, timedelta
 from currency_converter import CurrencyConverter
+from heatMap import generate_heatmap
 
 st.set_page_config(page_title="Portfolio Tracker", layout="wide")
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=60*60)
 def search_ticker_info(identifier, search_type="ticker"):
     try:
         if search_type == "ticker":
@@ -64,7 +65,7 @@ def search_ticker_info(identifier, search_type="ticker"):
         print(f"Error searching for {identifier}: {e}")
         return []
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=60*60*4)
 def get_enhanced_sector(ticker, api_sector, is_etf=False, top10_holdings=None):
     """Returns list of all sectors for the asset"""
     sectors = []
@@ -129,7 +130,7 @@ def get_enhanced_sector(ticker, api_sector, is_etf=False, top10_holdings=None):
     
     return ['Other']
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=60*60*4)
 def get_enhanced_region(ticker, exchange, api_region, is_etf=False, top10_holdings=None):
     """Returns list of all countries for the asset"""
     countries = []
@@ -179,7 +180,7 @@ def get_enhanced_region(ticker, exchange, api_region, is_etf=False, top10_holdin
     
     return ['Global']
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=60*60*2)
 def get_country(ticker, exchange, api_country='', is_etf=False, top10_holdings=None):
     if is_etf and top10_holdings:
         country_weights = defaultdict(float)
@@ -382,7 +383,7 @@ def _determine_region_from_country_or_exchange(country, exchange, ticker):
 def get_db_manager():
     return DatabaseManager("portfolio.db")
 
-@st.cache_data(ttl=60)
+@st.cache_data(ttl=60*60)
 def get_asset_current_value(ticker, quantity, asset_currency='USD', home_currency='EUR'):
     try:
         current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
@@ -396,7 +397,7 @@ def get_asset_current_value(ticker, quantity, asset_currency='USD', home_currenc
     except:
         return None
 
-@st.cache_data(ttl=60)
+@st.cache_data(ttl=60*60*2)
 def get_asset_metrics(ticker, quantity, purchase_price, asset_currency='USD', home_currency='EUR'):
     try:
         current_price = yf.Ticker(ticker).info.get('regularMarketPrice', None)
@@ -428,7 +429,7 @@ def get_asset_metrics(ticker, quantity, purchase_price, asset_currency='USD', ho
         print(f"Error getting metrics for {ticker}: {e}")
         return None, None, None, None
 
-@st.cache_data(ttl=60)
+@st.cache_data(ttl=60*60)
 def get_sparkline_data(ticker):
     try:
         hist = yf.Ticker(ticker).history(period="3mo", interval="4h")
@@ -438,7 +439,7 @@ def get_sparkline_data(ticker):
         pass
     return None
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=60*60)
 def get_holding_info(symbol):
     try:
         holding_ticker = yf.Ticker(symbol)
@@ -467,7 +468,11 @@ def get_holding_info(symbol):
         print(f"Error fetching info for {symbol}: {e}")
         return None
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=60*60)
+def get_heatmap_cached(ticker, period, interval):
+    return generate_heatmap(ticker=ticker, period=period, interval=interval)
+
+@st.cache_data(ttl=60*60)
 def get_portfolio_chart_data(assets_tuple, start_date, end_date, candle_period):
     all_data = {}
     
@@ -1214,23 +1219,36 @@ def main():
                 # Candlestick chart for individual asset
                 st.subheader(f"{asset.get('name', 'N/A')} Price Chart")
                 
+                chart_type = st.selectbox(
+                    "Chart Type",
+                    ["Candlestick", "Volume Profile"],
+                    key=f"chart_type_{asset.get('id', 0)}"
+                )
+
+                series_asset = None
                 with st.spinner("Loading chart data..."):
                     # Get candlestick data once (cached)
-                    candlestick_data = get_candlestick_data(asset.get('ticker'), PERIOD, CANDLE_PERIOD)
-                    
-                    # Get indicators
-                    additional_series = []
-                    if INDICATORS and candlestick_data:
-                        indicator_series = get_indicators(candlestick_data, INDICATORS)
-                        if indicator_series:
-                            additional_series.extend(indicator_series)
-                    
-                    # Get the main chart with indicators (pass the data to avoid re-fetching)
-                    series_asset = get_individual_asset_candlestick(
-                        asset, PERIOD, CANDLE_PERIOD, 
-                        additional_series=additional_series,
-                        candlestick_data=candlestick_data  # Pass pre-fetched data
-                    )
+                    if chart_type == "Volume Profile":
+                        fig = get_heatmap_cached(ticker=asset.get('ticker'), period=PERIOD, interval=CANDLE_PERIOD)
+                        if fig:
+                            st.plotly_chart(fig, use_container_width=True)
+                        else:
+                            st.warning("No data available for Volume Profile")
+                    else:
+                        candlestick_data = get_candlestick_data(asset.get('ticker'), PERIOD, CANDLE_PERIOD)
+                        
+                        # Get indicators
+                        additional_series = []
+                        if INDICATORS and candlestick_data:
+                            indicator_series = get_indicators(candlestick_data, INDICATORS)
+                            if indicator_series:
+                                additional_series.extend(indicator_series)
+                        
+                        series_asset = get_individual_asset_candlestick(
+                            asset, PERIOD, CANDLE_PERIOD, 
+                            additional_series=additional_series,
+                            candlestick_data=candlestick_data  # Pass pre-fetched data
+                        )
                 
                 if series_asset and len(series_asset) > 0:
                     # Create a container with explicit space for the chart
