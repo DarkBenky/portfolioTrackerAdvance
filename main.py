@@ -6,7 +6,7 @@ import sys
 from db_manager import DatabaseManager
 from asset import Asset
 
-PERIOD = 60 #60 min
+PERIOD = 120 #60 min
 
 
 def update_assets_loop(assets, db_manager):
