@@ -509,7 +509,7 @@ def get_etf_assets(db_path: str = "portfolio.db") -> List[Dict[str, Any]]:
         return db.search_assets(etf=True)
 
 
-    def calculate_portfolio_value(db_path: str = "portfolio.db") -> float:
+def calculate_portfolio_value(db_path: str = "portfolio.db") -> float:
     """Calculate total portfolio value based on purchase prices.
     
     Args:
