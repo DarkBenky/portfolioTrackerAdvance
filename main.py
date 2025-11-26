@@ -7,7 +7,7 @@ from db_manager import DatabaseManager, archive_old_news
 from asset import Asset
 
 PERIOD = 360
-NEWS_RETENTION_DAYS = 7
+NEWS_RETENTION_DAYS = 2
 LAST_ARCHIVE_DATE = None
 
 
@@ -49,31 +49,35 @@ def check_and_archive_news():
 def update_loop():
     time.sleep(60*60)
     while True:
-        start = datetime.now()
+        try:
+            start = datetime.now()
 
-        check_and_archive_news()
+            check_and_archive_news()
 
-        db_manager = DatabaseManager('portfolio.db')
-        assets_data = db_manager.get_all_assets()
-        assets_objects = []
-        for asset_dict in assets_data:
-            asset_obj = Asset(
-                ticker=asset_dict['ticker'],
-                isin=asset_dict['isin'],
-                purchase_price=asset_dict['purchase_price'],
-                quantity=asset_dict['quantity'],
-                date=asset_dict['date'],
-                exchange=asset_dict['exchange'],
-                currency=asset_dict.get('currency', 'USD')
-            )
-            assets_objects.append(asset_obj)
+            db_manager = DatabaseManager('portfolio.db')
+            assets_data = db_manager.get_all_assets()
+            assets_objects = []
+            for asset_dict in assets_data:
+                asset_obj = Asset(
+                    ticker=asset_dict['ticker'],
+                    isin=asset_dict['isin'],
+                    purchase_price=asset_dict['purchase_price'],
+                    quantity=asset_dict['quantity'],
+                    date=asset_dict['date'],
+                    exchange=asset_dict['exchange'],
+                    currency=asset_dict.get('currency', 'USD')
+                )
+                assets_objects.append(asset_obj)
 
-        update_assets_loop(assets_objects, db_manager)
-        end = datetime.now()
-        elapsed = (end - start).total_seconds()
-        sleep_time = max(0, PERIOD * 60 - elapsed)
-        print(f"Sleeping for {sleep_time} seconds...")
-        time.sleep(sleep_time)
+            update_assets_loop(assets_objects, db_manager)
+            end = datetime.now()
+            elapsed = (end - start).total_seconds()
+            sleep_time = max(0, PERIOD * 60 - elapsed)
+            print(f"Sleeping for {sleep_time} seconds...")
+            time.sleep(sleep_time)
+        except Exception as e:
+            print(f"Error in update loop: {e}")
+            time.sleep(60)
 
 
 if __name__ == "__main__":
