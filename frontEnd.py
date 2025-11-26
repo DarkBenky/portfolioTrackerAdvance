@@ -553,7 +553,8 @@ def main():
             )
             assets_objects.append(asset_obj)
         
-        update_assets_loop(assets=assets_objects, db_manager=dbManager)
+            # Update assets but do not fetch news from remote APIs in the frontend
+            update_assets_loop(assets=assets_objects, db_manager=dbManager, fetch_news=False)
         st.success("Assets updated successfully!")
         get_asset_current_value.clear()
         get_asset_metrics.clear()

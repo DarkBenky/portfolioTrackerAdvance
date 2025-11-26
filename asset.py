@@ -319,6 +319,35 @@ class Asset:
             return self.current_price * self.quantity
         return None
 
+    def update_without_news(self):
+        """Update asset data but do not fetch news. This is useful for frontend-only updates
+        where we only want to refresh numeric metrics and avoid unnecessary network calls.
+        """
+        print(f"Updating data (no news) for {self.ticker}...")
+        try:
+            # Update current price and PnL
+            self.current_price = yf.Ticker(self.ticker).info.get('regularMarketPrice', None)
+            if self.current_price is not None:
+                self.current_pnl = (self.current_price - self.purchase_price) * self.quantity
+                self.current_pnl_percentage = ((self.current_price - self.purchase_price) / self.purchase_price) * 100
+
+            # Update performance metrics
+            self.pastYearPerformance = self.get_past_year_performance()
+            self.past5YearPerformance = self.get_past_5year_performance()
+
+            # Update sector and region (in case they changed)
+            self.sector = self.get_sector()
+            self.region = self.get_region()
+
+            # Update name (in case it changed)
+            self.name = self.get_name_from_ticker(self.ticker)
+
+            # Update top 10 holdings for ETFs without fetching news
+            if self.etf:
+                self.top10_holdings = self.get_top_10_holdings()
+        except Exception as e:
+            print(f"Warning: Could not update (no news) for {self.ticker}: {e}")
+
     def get_ter(self):
         """
         Get Total Expense Ratio (TER) for ETF.

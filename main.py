@@ -11,10 +11,21 @@ NEWS_RETENTION_DAYS = 2
 LAST_ARCHIVE_DATE = None
 
 
-def update_assets_loop(assets, db_manager):
+def update_assets_loop(assets, db_manager, fetch_news: bool = True):
+    """Update the list of Asset objects and optionally fetch and save news.
+
+    Parameters:
+        assets: list of Asset objects
+        db_manager: DatabaseManager instance
+        fetch_news: whether to fetch news and save it to the DB. If False, update only prices/metrics
+    """
     for asset in assets:
         try:
-            asset.update()
+            if fetch_news:
+                asset.update()
+            else:
+                # Update asset values without fetching news
+                asset.update_without_news()
             
             db_asset = db_manager.get_asset_by_ticker(asset.ticker)
             if db_asset:
@@ -27,8 +38,9 @@ def update_assets_loop(assets, db_manager):
                     top10_holdings=asset.top10_holdings
                 )
                 
-                for news in asset.news:
-                    db_manager.save_news(news, db_asset['id'])
+                if fetch_news:
+                    for news in asset.news:
+                        db_manager.save_news(news, db_asset['id'])
             
         except Exception as e:
             print(f" Error updating {asset.ticker}: {e}")
