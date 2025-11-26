@@ -3,10 +3,12 @@ import time
 import threading
 import subprocess
 import sys
-from db_manager import DatabaseManager
+from db_manager import DatabaseManager, archive_old_news
 from asset import Asset
 
-PERIOD = 360 #60 min
+PERIOD = 360
+NEWS_RETENTION_DAYS = 7
+LAST_ARCHIVE_DATE = None
 
 
 def update_assets_loop(assets, db_manager):
@@ -30,11 +32,26 @@ def update_assets_loop(assets, db_manager):
             
         except Exception as e:
             print(f" Error updating {asset.ticker}: {e}")
+
+
+def check_and_archive_news():
+    global LAST_ARCHIVE_DATE
+    today = datetime.now().date()
+    
+    if LAST_ARCHIVE_DATE is None or LAST_ARCHIVE_DATE < today:
+        print(f"Running daily news archival at {datetime.now()}")
+        try:
+            archive_old_news(days_to_keep=NEWS_RETENTION_DAYS)
+            LAST_ARCHIVE_DATE = today
+        except Exception as e:
+            print(f"Error archiving news: {e}")
         
 def update_loop():
-    time.sleep(60*60)  # Initial delay to allow Streamlit to start
+    time.sleep(60*60)
     while True:
         start = datetime.now()
+
+        check_and_archive_news()
 
         db_manager = DatabaseManager('portfolio.db')
         assets_data = db_manager.get_all_assets()

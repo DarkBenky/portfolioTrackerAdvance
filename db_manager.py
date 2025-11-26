@@ -1,10 +1,12 @@
 import sqlite3
 import json
 import hashlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
 from asset import Asset, News
 import threading
+import os
+import shutil
 
 class DatabaseManager:
     
@@ -507,7 +509,7 @@ def get_etf_assets(db_path: str = "portfolio.db") -> List[Dict[str, Any]]:
         return db.search_assets(etf=True)
 
 
-def calculate_portfolio_value(db_path: str = "portfolio.db") -> float:
+    def calculate_portfolio_value(db_path: str = "portfolio.db") -> float:
     """Calculate total portfolio value based on purchase prices.
     
     Args:
@@ -519,3 +521,83 @@ def calculate_portfolio_value(db_path: str = "portfolio.db") -> float:
     with DatabaseManager(db_path) as db:
         summary = db.get_portfolio_summary()
         return summary.get('total_invested', 0.0) or 0.0
+
+
+def archive_old_news(days_to_keep: int = 7, source_db: str = "portfolio.db", backup_db: str = "backup/portfolio.db"):
+    """Move old news data from main database to backup database.
+    
+    Args:
+        days_to_keep: Number of days of news to keep in main database
+        source_db: Path to the main database
+        backup_db: Path to the backup database
+    """
+    cutoff_date = (datetime.now() - timedelta(days=days_to_keep)).isoformat()
+    
+    os.makedirs(os.path.dirname(backup_db), exist_ok=True)
+    
+    if not os.path.exists(backup_db):
+        shutil.copy2(source_db, backup_db)
+    
+    source_conn = sqlite3.connect(source_db)
+    source_conn.row_factory = sqlite3.Row
+    source_cursor = source_conn.cursor()
+    
+    backup_conn = sqlite3.connect(backup_db)
+    backup_cursor = backup_conn.cursor()
+    
+    backup_cursor.execute('''
+        CREATE TABLE IF NOT EXISTS news (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            asset_id INTEGER,
+            title TEXT NOT NULL,
+            content TEXT,
+            summary TEXT,
+            author TEXT,
+            date_published TEXT,
+            sentiment REAL,
+            content_hash TEXT UNIQUE NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (asset_id) REFERENCES assets (id) ON DELETE CASCADE
+        )
+    ''')
+    
+    backup_cursor.execute('CREATE INDEX IF NOT EXISTS idx_news_asset_id ON news(asset_id)')
+    backup_cursor.execute('CREATE INDEX IF NOT EXISTS idx_news_content_hash ON news(content_hash)')
+    
+    source_cursor.execute(
+        'SELECT * FROM news WHERE created_at < ?',
+        (cutoff_date,)
+    )
+    old_news = source_cursor.fetchall()
+    
+    archived_count = 0
+    for news_row in old_news:
+        try:
+            backup_cursor.execute('''
+                INSERT OR IGNORE INTO news (
+                    asset_id, title, content, summary, author, date_published, 
+                    sentiment, content_hash, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                news_row['asset_id'], news_row['title'], news_row['content'],
+                news_row['summary'], news_row['author'], news_row['date_published'],
+                news_row['sentiment'], news_row['content_hash'], news_row['created_at']
+            ))
+            archived_count += 1
+        except Exception as e:
+            print(f"Error archiving news: {e}")
+    
+    backup_conn.commit()
+    
+    source_cursor.execute('DELETE FROM news WHERE created_at < ?', (cutoff_date,))
+    source_conn.commit()
+    
+    deleted_count = source_cursor.rowcount
+    
+    source_conn.close()
+    backup_conn.close()
+    
+    print(f"Archived {archived_count} news items to backup database")
+    print(f"Deleted {deleted_count} old news items from main database")
+    
+    return archived_count
