@@ -6,7 +6,7 @@ import sys
 from db_manager import DatabaseManager
 from asset import Asset
 
-PERIOD = 120 #60 min
+PERIOD = 360 #60 min
 
 
 def update_assets_loop(assets, db_manager):
@@ -32,7 +32,7 @@ def update_assets_loop(assets, db_manager):
             print(f" Error updating {asset.ticker}: {e}")
         
 def update_loop():
-    time.sleep(60*5)  # Initial delay to allow Streamlit to start
+    time.sleep(60*60)  # Initial delay to allow Streamlit to start
     while True:
         start = datetime.now()
 
@@ -63,13 +63,9 @@ if __name__ == "__main__":
     # Thread 1: Launch Streamlit frontend
     def run_streamlit():
         """Run Streamlit frontend in a separate thread."""
-        print("Starting Streamlit frontend on port 1234...")
+        print("Starting Streamlit frontend on port 4321...")
         subprocess.run([
-            sys.executable, "-m", "streamlit", "run", "frontEnd.py",
-            "--server.port=4321",
-            "--server.address=0.0.0.0",
-            "--logger.level=error"
-        ], cwd=".")
+            sys.executable, "-m", "streamlit", "run", "frontEnd.py"], cwd=".")
     
     # Thread 2: Run periodic update loop
     def run_update_loop():
